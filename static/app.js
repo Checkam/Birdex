@@ -432,6 +432,11 @@ const BirdPokedex = () => {
     sex: '',
     note: ''
   });
+  const [profilePhoto, setProfilePhoto] = useState(null); // Photo de profil choisie
+  const [visitCount, setVisitCount] = useState(0); // Visites du profil public
+  const [profileListed, setProfileListed] = useState(true); // Visible dans l'annuaire
+  const [showProfilePhotoPicker, setShowProfilePhotoPicker] = useState(false); // Sélecteur photo de profil
+  const [adminViewedPhotos, setAdminViewedPhotos] = useState(null); // Photos d'un compte (admin)
 
   // Vérifier la session utilisateur au chargement
   useEffect(() => {
@@ -572,6 +577,9 @@ const BirdPokedex = () => {
       if (data.logged_in) {
         setUser(data);
         setTheme(data.theme || 'pokemon');
+        setProfilePhoto(data.profile_photo || null);
+        setVisitCount(data.visit_count || 0);
+        setProfileListed(data.profile_listed !== false);
       } else {
         setView('auth');
       }
@@ -793,6 +801,124 @@ const BirdPokedex = () => {
     } catch (error) {
       console.error('Erreur de déconnexion:', error);
     }
+  };
+
+  // Sélectionner une photo de profil parmi ses photos
+  const selectProfilePhoto = async (photo) => {
+    try {
+      const response = await fetch('/api/profile/photo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ photo_id: photo.id, photo: photo.photo || photo.thumbnail })
+      });
+      const data = await response.json();
+      if (response.ok) {
+        setProfilePhoto(data.profile_photo);
+        setShowProfilePhotoPicker(false);
+        alert('✅ Photo de profil mise à jour !');
+      } else {
+        alert('❌ ' + (data.error || 'Erreur'));
+      }
+    } catch (error) {
+      console.error('Erreur:', error);
+      alert('❌ Erreur lors de la mise à jour de la photo de profil');
+    }
+  };
+
+  // Retirer la photo de profil
+  const clearProfilePhoto = async () => {
+    if (!confirm('Retirer votre photo de profil ?')) return;
+    try {
+      const response = await fetch('/api/profile/photo', { method: 'DELETE', credentials: 'same-origin' });
+      if (response.ok) {
+        setProfilePhoto(null);
+        alert('Photo de profil retirée.');
+      }
+    } catch (error) {
+      console.error('Erreur:', error);
+    }
+  };
+
+  // Mettre à jour la visibilité dans l'annuaire public
+  const updateProfileListed = async (newValue) => {
+    setProfileListed(newValue);
+    try {
+      await fetch('/api/profile/listed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ profile_listed: newValue })
+      });
+    } catch (error) {
+      console.error('Erreur:', error);
+      setProfileListed(!newValue);
+    }
+  };
+
+  // Générer et télécharger une image pour Instagram Story (1080x1920)
+  const generateStoryImage = (photoData, bird) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1920;
+    const ctx = canvas.getContext('2d');
+
+    // Fond dégradé
+    const grad = ctx.createLinearGradient(0, 0, 0, 1920);
+    grad.addColorStop(0, '#ef4444');
+    grad.addColorStop(1, '#7c3aed');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1080, 1920);
+
+    // Photo de l'oiseau
+    const img = new Image();
+    img.onload = () => {
+      // Calculer pour couvrir la zone photo (1080x1080 en haut)
+      const targetW = 1080, targetH = 1080;
+      const scale = Math.max(targetW / img.width, targetH / img.height);
+      const w = img.width * scale;
+      const h = img.height * scale;
+      const dx = (targetW - w) / 2;
+      const dy = (targetH - h) / 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, targetW, targetH);
+      ctx.clip();
+      ctx.drawImage(img, dx, dy, w, h);
+      ctx.restore();
+
+      // Barre en bas pour le texte
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(0, 1080, 1080, 840);
+
+      // Texte
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 72px Arial, sans-serif';
+      ctx.fillText(bird.nom_francais, 540, 1260);
+      ctx.font = 'italic 44px Arial, sans-serif';
+      ctx.fillStyle = '#facc15';
+      ctx.fillText(bird.nom_scientifique, 540, 1335);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 60px Arial, sans-serif';
+      ctx.fillText(`🦅 ${user.username}`, 540, 1500);
+      ctx.font = '40px Arial, sans-serif';
+      ctx.fillText('Birdex - Découverte d\'oiseau', 540, 1580);
+      ctx.fillText('📅 ' + (photoData.date || 'Date inconnue'), 540, 1650);
+
+      // Lien
+      ctx.font = 'bold 34px Arial, sans-serif';
+      ctx.fillStyle = '#93c5fd';
+      ctx.fillText('Rejoignez Birdex ! 🦅', 540, 1760);
+
+      // Télécharger
+      const link = document.createElement('a');
+      link.download = `birdex-story-${bird.number}.jpg`;
+      link.href = canvas.toDataURL('image/jpeg', 0.9);
+      link.click();
+    };
+    img.src = photoData.photo || photoData.thumbnail;
   };
 
   const handlePhotoUpload = (e) => {
@@ -1247,6 +1373,14 @@ const BirdPokedex = () => {
 
               {showDropdownMenu && (
                 <div className={`absolute right-0 top-12 ${theme === 'dark' ? 'bg-slate-700' : 'bg-white'} border-2 ${currentTheme.border} rounded-lg shadow-xl z-50 min-w-[150px]`}>
+                  <a
+                    href="/profiles"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`block w-full text-left px-4 py-3 ${theme === 'dark' ? 'hover:bg-slate-600 text-slate-100' : 'hover:bg-gray-100 text-gray-800'} transition font-bold border-b ${currentTheme.border}`}
+                  >
+                    🌍 Annuaire
+                  </a>
                   <button
                     onClick={() => {
                       setView('share');
@@ -2002,6 +2136,12 @@ const BirdPokedex = () => {
                               className="w-full mt-2 bg-blue-500 text-white py-2 px-3 rounded text-xs font-bold hover:bg-blue-600 transition"
                             >
                               ✏️ Modifier cette observation
+                            </button>
+                            <button
+                              onClick={() => generateStoryImage(photo, selectedBird)}
+                              className="w-full mt-2 bg-gradient-to-r from-purple-500 to-pink-500 text-white py-2 px-3 rounded text-xs font-bold hover:from-purple-600 hover:to-pink-600 transition flex items-center justify-center gap-1"
+                            >
+                              📱 Story Instagram
                             </button>
                           </div>
                         </div>
@@ -2761,6 +2901,117 @@ const BirdPokedex = () => {
               </div>
             </div>
 
+            {/* Photo de profil */}
+            <div className="bg-purple-50 dark:bg-purple-900 rounded-lg p-4">
+              <h3 className="font-bold mb-3 flex items-center gap-2 text-gray-800 dark:text-white">
+                🖼️ Photo de profil
+              </h3>
+              <p className="text-sm text-gray-700 dark:text-gray-300 mb-3">
+                Choisissez une de vos photos comme photo de profil. Elle apparaît sur votre profil public et dans l'annuaire.
+              </p>
+              <div className="flex items-center gap-4 mb-3">
+                <div className="w-20 h-20 rounded-full overflow-hidden border-4 border-white shadow-lg bg-blue-400 flex items-center justify-center text-4xl flex-shrink-0">
+                  {profilePhoto ? (
+                    <img src={profilePhoto} alt="Photo de profil" className="w-full h-full object-cover" />
+                  ) : (
+                    '🦅'
+                  )}
+                </div>
+                <div className="flex flex-col gap-2">
+                  <button
+                    onClick={() => setShowProfilePhotoPicker(!showProfilePhotoPicker)}
+                    className="bg-purple-600 hover:bg-purple-700 text-white font-bold text-sm px-4 py-2 rounded-lg transition"
+                  >
+                    {profilePhoto ? '📷 Changer' : '📷 Choisir une photo'}
+                  </button>
+                  {profilePhoto && (
+                    <button
+                      onClick={clearProfilePhoto}
+                      className="bg-red-500 hover:bg-red-600 text-white font-bold text-sm px-4 py-2 rounded-lg transition"
+                    >
+                      🗑️ Retirer
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {showProfilePhotoPicker && (
+                <div className="bg-white dark:bg-slate-700 rounded-lg border-2 border-purple-200 dark:border-purple-700 p-3 max-h-64 overflow-y-auto">
+                  {(() => {
+                    const allPhotos = [];
+                    Object.entries(discoveries).forEach(([birdNum, bd]) => {
+                      (bd.photos || []).forEach((ph) => {
+                        allPhotos.push({ ...ph, birdNumber: birdNum });
+                      });
+                    });
+
+                    if (allPhotos.length === 0) {
+                      return <p className="text-sm text-gray-500 text-center py-6">Ajoutez d'abord des photos à vos découvertes.</p>;
+                    }
+
+                    return (
+                      <div className="grid grid-cols-3 gap-2">
+                        {allPhotos.map((photo, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => selectProfilePhoto(photo)}
+                            className="relative rounded-lg overflow-hidden aspect-square group"
+                            title="Choisir comme photo de profil"
+                          >
+                            <LazyImage src={photo.thumbnail || photo.photo} alt="Option photo de profil" className="w-full h-full" />
+                            <div className="absolute inset-0 bg-black opacity-0 group-hover:opacity-40 transition flex items-center justify-center text-white font-bold text-xs">
+                              Choisir
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+
+            {/* Visites du profil public */}
+            <div className="bg-green-50 dark:bg-green-900 rounded-lg p-4">
+              <h3 className="font-bold mb-2 flex items-center gap-2 text-gray-800 dark:text-white">
+                👁️ Visites de mon profil public
+              </h3>
+              <div className="flex items-center gap-4">
+                <div className="text-3xl font-bold text-green-600">{visitCount}</div>
+                <p className="text-sm text-gray-700 dark:text-gray-300">
+                  visite{visitCount > 1 ? 's' : ''} au total sur votre profil public
+                </p>
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                Le compteur s'incrémente à chaque fois que quelqu'un consulte votre profil public via votre lien de partage.
+              </p>
+            </div>
+
+            {/* Visibilité dans l'annuaire */}
+            <div className="bg-blue-50 dark:bg-blue-900 rounded-lg p-4">
+              <h3 className="font-bold mb-2 flex items-center gap-2 text-gray-800 dark:text-white">
+                🌍 Annuaire public
+              </h3>
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={profileListed}
+                  onChange={(e) => updateProfileListed(e.target.checked)}
+                  className="w-5 h-5 accent-blue-600"
+                />
+                <span className="text-sm text-gray-700 dark:text-gray-300">
+                  <strong>Apparaître</strong> dans l'annuaire des naturalistes
+                </span>
+              </label>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                Votre profil restera accessible via votre lien de partage même si vous le masquez de l'annuaire.
+              </p>
+              <a href="/profiles" target="_blank" rel="noopener noreferrer"
+                 className="inline-block mt-3 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm px-4 py-2 rounded-lg transition">
+                🌍 Voir l'annuaire
+              </a>
+            </div>
+
             {/* Informations */}
             <div className="bg-gray-100 dark:bg-gray-700 rounded-lg p-4">
               <h3 className="font-bold mb-2 text-gray-800 dark:text-white">ℹ️ Informations</h3>
@@ -3068,6 +3319,57 @@ const BirdPokedex = () => {
                                 >
                                   🔒 Reset MDP
                                 </button>
+                                <button
+                                  onClick={async () => {
+                                    try {
+                                      const response = await fetch(`/api/admin/user/${u.id}/photos`, {
+                                        credentials: 'same-origin'
+                                      });
+                                      const data = await response.json();
+                                      if (response.ok) {
+                                        setAdminViewedPhotos(data);
+                                      } else {
+                                        alert('❌ ' + data.error);
+                                      }
+                                    } catch (error) {
+                                      console.error('Erreur:', error);
+                                    }
+                                  }}
+                                  className="bg-blue-500 hover:bg-blue-600 text-white text-xs px-3 py-1 rounded transition mt-1 w-full"
+                                  title="Voir les photos du compte"
+                                >
+                                  📷 Photos
+                                </button>
+                                <button
+                                  onClick={async () => {
+                                    if (!confirm(`⚠️ SUPPRIMER DÉFINITIVEMENT le compte "${u.username}" ?\n\nToutes ses photos, découvertes et données seront irrémédiablement perdues. Cette action est irréversible !`)) {
+                                      return;
+                                    }
+                                    if (!confirm(`Confirmer la suppression définitive du compte "${u.username}" ?`)) {
+                                      return;
+                                    }
+                                    try {
+                                      const response = await fetch(`/api/admin/delete-user/${u.id}`, {
+                                        method: 'POST',
+                                        credentials: 'same-origin'
+                                      });
+                                      const data = await response.json();
+                                      if (response.ok) {
+                                        alert('✅ ' + data.message);
+                                        loadAdminStats(); // Recharger la liste
+                                      } else {
+                                        alert('❌ ' + data.error);
+                                      }
+                                    } catch (error) {
+                                      console.error('Erreur:', error);
+                                      alert('❌ Erreur lors de la suppression');
+                                    }
+                                  }}
+                                  className="bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1 rounded transition mt-1 w-full"
+                                  title="Supprimer le compte"
+                                >
+                                  🗑️ Supprimer
+                                </button>
                               </td>
                             </tr>
                           ))}
@@ -3161,6 +3463,47 @@ const BirdPokedex = () => {
               <div className="text-center py-12">
                 <div className="text-4xl mb-4">⏳</div>
                 <p className="text-gray-500">Chargement des statistiques...</p>
+              </div>
+            )}
+
+            {/* Visionneuse de photos d'un compte (admin) */}
+            {adminViewedPhotos && (
+              <div className="mt-6 border-t-2 border-gray-200 dark:border-slate-600 pt-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className={`font-bold text-xl ${theme === 'dark' ? 'text-white' : 'text-gray-800'}`}>
+                    📷 Photos de {adminViewedPhotos.username}
+                    <span className="text-sm font-normal text-gray-500 ml-2">
+                      ({adminViewedPhotos.total_photos} photos, {adminViewedPhotos.discovered_count} espèces)
+                    </span>
+                  </h3>
+                  <button
+                    onClick={() => setAdminViewedPhotos(null)}
+                    className="bg-gray-400 hover:bg-gray-500 text-white px-3 py-1 rounded text-sm font-bold transition"
+                  >
+                    ✖ Fermer
+                  </button>
+                </div>
+                {adminViewedPhotos.photos.length === 0 ? (
+                  <p className={`text-center py-8 ${theme === 'dark' ? 'text-gray-400' : 'text-gray-500'}`}>
+                    Ce compte n'a aucune photo.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                    {adminViewedPhotos.photos.map((ph) => (
+                      <div key={ph.id} className="bg-gray-100 rounded-lg overflow-hidden">
+                        <LazyImage
+                          src={ph.photo_data}
+                          alt={`#${ph.bird_number}`}
+                          className="w-full h-40"
+                        />
+                        <div className="p-2">
+                          <div className="text-xs font-bold">#{ph.bird_number}</div>
+                          <div className="text-xs text-gray-500 truncate">{ph.date || ''} {ph.location ? '· ' + ph.location : ''}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

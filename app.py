@@ -216,13 +216,70 @@ def add_show_map_column():
 
 add_show_map_column()
 
+# Migration: Ajouter les colonnes pour les profils publics (additif, sûr)
+def add_profile_columns():
+    """Ajoute les colonnes de profil public à la table users (additif uniquement)"""
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    try:
+        c.execute("PRAGMA table_info(users)")
+        columns = [column[1] for column in c.fetchall()]
+
+        # Photo de profil choisie par l'utilisateur parmi ses photos
+        if 'profile_photo' not in columns:
+            c.execute("ALTER TABLE users ADD COLUMN profile_photo TEXT")
+            logger.info("✓ Colonne profile_photo ajoutée à la table users")
+
+        # ID de la photo choisie comme photo de profil (référence photos.id)
+        if 'profile_photo_id' not in columns:
+            c.execute("ALTER TABLE users ADD COLUMN profile_photo_id INTEGER")
+            logger.info("✓ Colonne profile_photo_id ajoutée à la table users")
+
+        # Nombre de visites du profil public
+        if 'visit_count' not in columns:
+            c.execute("ALTER TABLE users ADD COLUMN visit_count INTEGER DEFAULT 0")
+            logger.info("✓ Colonne visit_count ajoutée à la table users")
+
+        # Dernière activité de l'utilisateur
+        if 'last_active' not in columns:
+            c.execute("ALTER TABLE users ADD COLUMN last_active TIMESTAMP")
+            logger.info("✓ Colonne last_active ajoutée à la table users")
+
+        # Inscription à l'annuaire public des profils (1 = visible, 0 = masqué)
+        if 'profile_listed' not in columns:
+            c.execute("ALTER TABLE users ADD COLUMN profile_listed INTEGER DEFAULT 1")
+            logger.info("✓ Colonne profile_listed ajoutée à la table users")
+
+        conn.commit()
+    except Exception as e:
+        logger.error(f"Erreur lors de l'ajout des colonnes de profil: {e}")
+    finally:
+        conn.close()
+
+add_profile_columns()
+
 # ============================================================================
 # MIDDLEWARE DE LOGGING ET DEBUGGING
 # ============================================================================
 
 @app.before_request
 def log_request_info():
-    """Log uniquement les POST pour debugging"""
+    """Log uniquement les POST pour debugging + met à jour last_active"""
+    # Mettre à jour la dernière activité de l'utilisateur connecté (uniquement sur les appels API,
+    # pas sur les assets statiques, pour éviter des écritures DB inutiles)
+    user_id = session.get('user_id')
+    if user_id and request.path.startswith('/api/') \
+            and not request.path.startswith('/api/auth/login') \
+            and not request.path.startswith('/api/auth/register'):
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            c = conn.cursor()
+            c.execute("UPDATE users SET last_active = CURRENT_TIMESTAMP WHERE id = ?", (user_id,))
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            logger.error(f"Erreur mise à jour last_active: {e}")
+
     if request.method == 'POST':
         logger.info('='*60)
         logger.info(f'POST {request.path}')
@@ -353,6 +410,10 @@ def index():
 def share_profile(token):
     return render_template('share.html')
 
+@app.route('/profiles')
+def profiles_directory():
+    return render_template('profiles.html')
+
 # ============================================================================
 # PWA SUPPORT
 # ============================================================================
@@ -454,7 +515,9 @@ def get_current_user():
     if 'user_id' in session:
         conn = get_db()
         c = conn.cursor()
-        user = c.execute("SELECT theme, is_admin FROM users WHERE id = ?",
+        user = c.execute("""SELECT theme, is_admin, profile_photo, profile_photo_id,
+                                   visit_count, last_active, profile_listed, share_token
+                           FROM users WHERE id = ?""",
                         (session['user_id'],)).fetchone()
         conn.close()
 
@@ -463,7 +526,13 @@ def get_current_user():
             "username": session['username'],
             "user_id": session['user_id'],
             "theme": user['theme'] if user else 'pokemon',
-            "is_admin": bool(user['is_admin']) if user else False
+            "is_admin": bool(user['is_admin']) if user else False,
+            "profile_photo": user['profile_photo'] if user else None,
+            "profile_photo_id": user['profile_photo_id'] if user else None,
+            "visit_count": user['visit_count'] if user else 0,
+            "last_active": user['last_active'] if user else None,
+            "profile_listed": bool(user['profile_listed']) if user and user['profile_listed'] is not None else True,
+            "has_share_token": bool(user and user['share_token'])
         })
     else:
         return jsonify({"logged_in": False})
@@ -976,7 +1045,8 @@ def get_shared_profile(token):
     c = conn.cursor()
 
     user = c.execute("""
-        SELECT id, username, created_at, theme, show_map
+        SELECT id, username, created_at, theme, show_map,
+               profile_photo, visit_count, last_active
         FROM users
         WHERE share_token = ?
     """, (token,)).fetchone()
@@ -984,6 +1054,11 @@ def get_shared_profile(token):
     if not user:
         conn.close()
         return jsonify({"error": "Profil non trouvé"}), 404
+
+    # Incrémenter le compteur de visites du profil public
+    c.execute("UPDATE users SET visit_count = COALESCE(visit_count, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+              (user['id'],))
+    conn.commit()
 
     # Récupérer les découvertes
     discoveries = c.execute("""
@@ -1034,9 +1109,132 @@ def get_shared_profile(token):
         "member_since": user['created_at'],
         "theme": user['theme'] or 'pokemon',
         "show_map": user['show_map'] if user['show_map'] is not None else 1,
+        "profile_photo": user['profile_photo'],
+        "last_active": user['last_active'],
         "discovered_count": len(discoveries_data),
         "total_photos": sum(len(d['photos']) for d in discoveries_data.values()),
         "discoveries": discoveries_data
+    })
+
+# ============================================================================
+# PHOTO DE PROFIL + VISITES + ACTIVITÉ
+# ============================================================================
+
+@app.route('/api/profile/photo', methods=['POST'])
+def set_profile_photo():
+    """Permet à l'utilisateur de choisir une de ses photos comme photo de profil"""
+    if 'user_id' not in session:
+        return jsonify({"error": "Non authentifié"}), 401
+
+    data = request.json
+    photo_id = data.get('photo_id')
+    photo_data = data.get('photo')
+
+    if not photo_id and not photo_data:
+        return jsonify({"error": "photo_id ou photo requis"}), 400
+
+    user_id = session['user_id']
+    conn = get_db()
+    c = conn.cursor()
+
+    # Si un photo_id est fourni, vérifier que la photo appartient à l'utilisateur
+    if photo_id:
+        photo = c.execute(
+            "SELECT photo_data, photo_thumbnail FROM photos WHERE id = ? AND user_id = ?",
+            (photo_id, user_id)).fetchone()
+        if not photo:
+            conn.close()
+            return jsonify({"error": "Photo introuvable ou non autorisée"}), 404
+        photo_data = photo['photo_data']
+        thumbnail = photo['photo_thumbnail']
+
+    # Sinon compresser l'image fournie (petite photo de profil)
+    else:
+        compressed = compress_image(photo_data, max_size=(400, 400), quality=75)
+        photo_data = compressed['full']
+        thumbnail = compressed['thumbnail']
+
+    c.execute("""UPDATE users
+                 SET profile_photo = ?, profile_photo_id = ?,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?""",
+              (thumbnail or photo_data, photo_id or None, user_id))
+    conn.commit()
+    conn.close()
+
+    return jsonify({"status": "success", "profile_photo": thumbnail or photo_data})
+
+@app.route('/api/profile/photo', methods=['DELETE'])
+def clear_profile_photo():
+    """Retire la photo de profil (revient à l'avatar par défaut)"""
+    if 'user_id' not in session:
+        return jsonify({"error": "Non authentifié"}), 401
+
+    user_id = session['user_id']
+    conn = get_db()
+    c = conn.cursor()
+    c.execute("UPDATE users SET profile_photo = NULL, profile_photo_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+              (user_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"status": "success"})
+
+@app.route('/api/profile/listed', methods=['POST'])
+def update_profile_listed():
+    """Active/désactive l'apparition du profil dans l'annuaire public"""
+    if 'user_id' not in session:
+        return jsonify({"error": "Non authentifié"}), 401
+
+    data = request.json
+    profile_listed = 1 if data.get('profile_listed', 1) else 0
+
+    user_id = session['user_id']
+    conn = get_db()
+    c = conn.cursor()
+    c.execute("UPDATE users SET profile_listed = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+              (profile_listed, user_id))
+    conn.commit()
+    conn.close()
+    return jsonify({"status": "success", "profile_listed": profile_listed})
+
+@app.route('/api/profiles', methods=['GET'])
+def get_public_profiles():
+    """Retourne la liste des profils publics (annuaire de cards)"""
+    conn = get_db()
+    c = conn.cursor()
+
+    profiles = c.execute("""
+        SELECT u.id, u.username, u.profile_photo, u.visit_count,
+               u.last_active, u.share_token, u.created_at,
+               COUNT(DISTINCT d.bird_number) as discovered_count,
+               COUNT(p.id) as total_photos
+        FROM users u
+        LEFT JOIN discoveries d ON u.id = d.user_id
+        LEFT JOIN photos p ON u.id = p.user_id
+        WHERE u.share_token IS NOT NULL
+          AND u.share_token != ''
+          AND (u.profile_listed IS NULL OR u.profile_listed = 1)
+        GROUP BY u.id
+        ORDER BY u.last_active IS NULL, u.last_active DESC
+    """).fetchall()
+
+    conn.close()
+
+    return jsonify({
+        "profiles": [
+            {
+                "id": row['id'],
+                "username": row['username'],
+                "profile_photo": row['profile_photo'],
+                "visit_count": row['visit_count'] or 0,
+                "last_active": row['last_active'],
+                "share_token": row['share_token'],
+                "member_since": row['created_at'],
+                "discovered_count": row['discovered_count'] or 0,
+                "total_photos": row['total_photos'] or 0
+            }
+            for row in profiles
+        ]
     })
 
 # ============================================================================
@@ -1115,6 +1313,100 @@ def promote_user(user_id):
     conn.close()
 
     return jsonify({"status": "success"})
+
+def _is_admin_user():
+    """Vérifie que l'utilisateur courant est admin. Retourne (bool, conn)."""
+    if 'user_id' not in session:
+        return False, None
+    conn = get_db()
+    c = conn.cursor()
+    admin = c.execute("SELECT is_admin FROM users WHERE id = ?", (session['user_id'],)).fetchone()
+    if not admin or not admin['is_admin']:
+        conn.close()
+        return False, None
+    return True, conn
+
+@app.route('/api/admin/user/<int:user_id>/photos', methods=['GET'])
+def admin_user_photos(user_id):
+    """Admin: voir les photos d'un compte quelconque"""
+    is_admin, conn = _is_admin_user()
+    if not is_admin:
+        return jsonify({"error": "Accès refusé - Admin requis"}), 403
+
+    c = conn.cursor()
+    target = c.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not target:
+        conn.close()
+        return jsonify({"error": "Utilisateur non trouvé"}), 404
+
+    photos = c.execute("""
+        SELECT p.id, p.bird_number, p.photo_data, p.photo_thumbnail,
+               p.date, p.location, p.city, p.region, p.country, p.sex, p.note
+        FROM photos p
+        WHERE p.user_id = ?
+        ORDER BY p.created_at DESC
+    """, (user_id,)).fetchall()
+
+    # Compter les découvertes
+    discovered = c.execute("SELECT COUNT(DISTINCT bird_number) as n FROM discoveries WHERE user_id = ?",
+                           (user_id,)).fetchone()['n']
+
+    conn.close()
+
+    return jsonify({
+        "username": target['username'],
+        "user_id": user_id,
+        "discovered_count": discovered or 0,
+        "total_photos": len(photos),
+        "photos": [dict(row) for row in photos]
+    })
+
+@app.route('/api/admin/delete-user/<int:user_id>', methods=['POST'])
+def admin_delete_user(user_id):
+    """Admin: supprimer un compte définitivement (utilisateur + données liées)"""
+    is_admin, conn = _is_admin_user()
+    if not is_admin:
+        return jsonify({"error": "Accès refusé - Admin requis"}), 403
+
+    c = conn.cursor()
+
+    # Empêcher la suppression de son propre compte
+    if user_id == session['user_id']:
+        conn.close()
+        return jsonify({"error": "Vous ne pouvez pas supprimer votre propre compte"}), 400
+
+    target = c.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not target:
+        conn.close()
+        return jsonify({"error": "Utilisateur non trouvé"}), 404
+
+    try:
+        # Supprimer dans l'ordre (contraintes de clés étrangères)
+        c.execute("DELETE FROM stats WHERE user_id = ?", (user_id,))
+        c.execute("DELETE FROM messages WHERE user_id = ?", (user_id,))
+        c.execute("DELETE FROM photos WHERE user_id = ?", (user_id,))
+        c.execute("DELETE FROM discoveries WHERE user_id = ?", (user_id,))
+        c.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        conn.close()
+        logger.error(f"Erreur suppression utilisateur {user_id}: {e}")
+        return jsonify({"error": f"Erreur lors de la suppression: {e}"}), 500
+
+    # Invalider les caches
+    cache.delete(f'discoveries_v2_{user_id}')
+    cache.delete(f'metadata_v2_{user_id}')
+    cache.delete(f'discoveries_light_{user_id}')
+
+    conn.close()
+    logger.info(f"Admin {session['username']} a supprimé le compte {target['username']} (id={user_id})")
+
+    return jsonify({
+        "status": "success",
+        "username": target['username'],
+        "message": f"Le compte de {target['username']} a été supprimé définitivement."
+    })
 
 @app.route('/api/admin/reset-password/<int:user_id>', methods=['POST'])
 @login_delay(1)

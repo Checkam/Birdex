@@ -1,5 +1,5 @@
-const CACHE_NAME = 'birdex-v1.0.6';
-const RUNTIME_CACHE = 'birdex-runtime-v1.0.6';
+const CACHE_NAME = 'birdex-v1.0.7';
+const RUNTIME_CACHE = 'birdex-runtime-v1.0.7';
 
 // Ressources à mettre en cache lors de l'installation
 const PRECACHE_URLS = [
@@ -62,7 +62,10 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/discoveries') ||
       url.pathname.startsWith('/api/auth') ||
       url.pathname.startsWith('/api/theme') ||
-      url.pathname.startsWith('/api/share')) {
+      url.pathname.startsWith('/api/share') ||
+      url.pathname.startsWith('/api/profiles') ||
+      url.pathname.startsWith('/api/profile') ||
+      url.pathname.startsWith('/api/admin')) {
     event.respondWith(fetch(request));
     return;
   }
