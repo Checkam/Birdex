@@ -1,15 +1,17 @@
-const CACHE_NAME = 'birdex-v1.0.7';
-const RUNTIME_CACHE = 'birdex-runtime-v1.0.7';
+const CACHE_NAME = 'birdex-v2.0';
+const RUNTIME_CACHE = 'birdex-runtime-v2.0';
 
 // Ressources à mettre en cache lors de l'installation
 // NOTE: Only cache own files. CDN resources like tailwindcss.com
 // don't send CORS headers, causing cache.addAll to fail atomically.
 // CDN resources are handled at runtime with graceful fallback.
+// Seuls les fichiers légers et essentiels sont pré-cachés.
+// babel.min.js (~3 Mo) et tailwind.js (~400 Ko) sont EXCLUS du pré-cache :
+// ils sont chargés à la demande puis mis en cache au runtime (Cache First),
+// ce qui évite de bloquer l'installation du Service Worker sur réseau lent.
 const PRECACHE_URLS = [
   '/',
-  '/static/app.js',
-  '/static/tailwind.js',
-  '/static/babel.min.js',
+  '/static/app.bundle.js',
   '/static/react.production.min.js',
   '/static/react-dom.production.min.js',
   '/static/logo.png',
@@ -49,6 +51,13 @@ self.addEventListener('activate', (event) => {
 // Stratégies de cache
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+
+  // Ignorer les requêtes non-http(s) (ex: chrome-extension://, chrome://, moz-extension://...)
+  // pour éviter les erreurs "Failed to execute 'put' on 'Cache': Request scheme is unsupported"
+  if (!/^https?:$/.test(new URL(request.url).protocol)) {
+    return; // Laisser le navigateur gérer directement
+  }
+
   const url = new URL(request.url);
 
   // Laisser passer les requêtes POST/PUT/DELETE SANS toucher au Service Worker

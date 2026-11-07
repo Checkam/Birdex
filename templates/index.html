@@ -20,9 +20,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Birdex">
 
-    <script src="/static/react.production.min.js"></script>
+<script src="/static/react.production.min.js"></script>
     <script src="/static/react-dom.production.min.js"></script>
-    <script src="/static/babel.min.js"></script>
     <script src="/static/tailwind.js"></script>
 
     <!-- Leaflet CSS et JS pour la carte -->
@@ -31,8 +30,8 @@
 </head>
 <body>
     <div id="root"></div>
-    <!-- Load the app with Babel to transpile JSX in-browser (dev). For production, bundle instead. -->
-<script type="text/babel" src="/static/app.js?v=3.0" data-presets="react"></script>
+    <!-- App pré-compilée en JS pur : plus besoin de Babel (2,9 Mo) côté navigateur -->
+    <script src="/static/app.bundle.js?v=3.0"></script>
 
     <!-- PWA Service Worker Registration -->
     <script>
