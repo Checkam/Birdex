@@ -440,7 +440,10 @@ const BirdPokedex = () => {
   const [activeStory, setActiveStory] = useState(null); // { photo, bird } pour le générateur de story
   const [storyTemplate, setStoryTemplate] = useState('classic'); // Template de story sélectionné
   const [storyBusy, setStoryBusy] = useState(false); // Génération en cours
+  const [storyHint, setStoryHint] = useState(null); // Instructions après repli téléchargement
   const [storyPreview, setStoryPreview] = useState(null); // Aperçu du canvas généré (blob URL)
+  const [customTemplates, setCustomTemplates] = useState([]); // Templates de story personnalisés
+  const [storyEditor, setStoryEditor] = useState(null); // Config en cours d'édition (template personnalisé)
   const [photosLoaded, setPhotosLoaded] = useState(false); // Photos complètes chargées ?
   const [loadingPhotos, setLoadingPhotos] = useState(false); // Chargement des photos en cours
   const [photosError, setPhotosError] = useState(false); // Échec du chargement des photos
@@ -577,6 +580,65 @@ const BirdPokedex = () => {
     }
   };
 
+  // Charger les templates de story personnalisés
+  const loadCustomTemplates = async () => {
+    try {
+      const response = await fetch('/api/story-templates', { credentials: 'same-origin' });
+      if (response.ok) {
+        const data = await response.json();
+        setCustomTemplates(data.templates || []);
+      }
+    } catch (error) {
+      console.error('Erreur de chargement des templates:', error);
+    }
+  };
+
+  // Sauvegarder (créer/mettre à jour) un template personnalisé
+  const saveCustomTemplate = async (editor) => {
+    try {
+      const response = await fetch('/api/story-templates', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editor.id,
+          name: editor.name || 'Mon template',
+          config: editor.config
+        })
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setCustomTemplates(data.templates || []);
+        setStoryTemplate(data.id);
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('Erreur sauvegarde template:', error);
+      return false;
+    }
+  };
+
+  // Supprimer un template personnalisé
+  const deleteCustomTemplate = async (templateId) => {
+    try {
+      const response = await fetch(`/api/story-templates/${templateId}`, {
+        method: 'DELETE',
+        credentials: 'same-origin'
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setCustomTemplates(data.templates || []);
+        if (storyTemplate === templateId) setStoryTemplate('classic');
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('Erreur suppression template:', error);
+      return false;
+    }
+  };
+
   const checkUserSession = async () => {
     try {
       const response = await fetch('/api/auth/me', { credentials: 'same-origin' });
@@ -587,6 +649,7 @@ const BirdPokedex = () => {
         setProfilePhoto(data.profile_photo || null);
         setVisitCount(data.visit_count || 0);
         setProfileListed(data.profile_listed !== false);
+        loadCustomTemplates();
       } else {
         setView('auth');
       }
@@ -1169,9 +1232,124 @@ const BirdPokedex = () => {
     ctx.stroke();
   };
 
+  // Config par défaut d'un template personnalisé
+  const defaultCustomConfig = {
+    name: 'Mon template',
+    bgStyle: 'gradient',       // 'gradient' | 'solid'
+    bgTop: '#ef4444',
+    bgBottom: '#7c3aed',
+    layout: 'top',             // 'top' | 'full' | 'circle' | 'card'
+    textColor: '#ffffff',
+    accentColor: '#facc15',
+    titleSize: 72,
+    showScientific: true,
+    showUser: true,
+    showDate: true,
+    showBranding: true
+  };
+
+  // Builder générique piloté par la config d'un template personnalisé
+  const buildCustomTemplate = (ctx, img, bird, photoData, cfg) => {
+    const c = { ...defaultCustomConfig, ...cfg };
+    const W = 1080, H = 1920;
+
+    // Fond
+    if (c.bgStyle === 'solid') {
+      ctx.fillStyle = c.bgTop;
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, c.bgTop);
+      grad.addColorStop(1, c.bgBottom);
+      ctx.fillStyle = grad;
+    }
+    ctx.fillRect(0, 0, W, H);
+
+    // Photo selon la disposition + position du bloc texte
+    let textY = 1150;
+    if (c.layout === 'top') {
+      drawCover(ctx, img, 0, 0, W, 1080);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(0, 1080, W, H - 1080);
+      textY = 1260;
+    } else if (c.layout === 'full') {
+      drawCover(ctx, img, 0, 0, W, H);
+      const g = ctx.createLinearGradient(0, 1100, 0, H);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(1, 'rgba(0,0,0,0.75)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 1100, W, H - 1100);
+      textY = 1400;
+    } else if (c.layout === 'circle') {
+      drawCirclePhoto(ctx, img, W / 2, 480, 300);
+      textY = 950;
+    } else if (c.layout === 'card') {
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillRect(120, 120, W - 240, 900);
+      drawCover(ctx, img, 140, 140, W - 280, 860);
+      textY = 1180;
+    }
+
+    // Texte (avec retour à la ligne automatique du nom)
+    ctx.textAlign = 'center';
+    ctx.fillStyle = c.textColor;
+    ctx.font = `bold ${c.titleSize}px Arial, sans-serif`;
+    const wrap = (text, maxW) => {
+      const words = String(text).split(' ');
+      const lines = [];
+      let line = '';
+      words.forEach((w) => {
+        const test = line ? line + ' ' + w : w;
+        if (ctx.measureText(test).width > maxW && line) {
+          lines.push(line);
+          line = w;
+        } else {
+          line = test;
+        }
+      });
+      if (line) lines.push(line);
+      return lines;
+    };
+    let y = textY;
+    wrap(bird.nom_francais, W - 120).forEach((line) => {
+      ctx.fillText(line, W / 2, y);
+      y += Math.round(c.titleSize * 1.15);
+    });
+
+    if (c.showScientific && bird.nom_scientifique) {
+      ctx.font = 'italic 44px Arial, sans-serif';
+      ctx.fillStyle = c.accentColor;
+      ctx.fillText(bird.nom_scientifique, W / 2, y + 60);
+      y += 60;
+    }
+    if (c.showUser && user) {
+      ctx.font = 'bold 56px Arial, sans-serif';
+      ctx.fillStyle = c.textColor;
+      ctx.fillText(`🦅 ${user.username}`, W / 2, y + 160);
+      y += 160;
+    }
+    if (c.showDate && photoData.date) {
+      ctx.font = '40px Arial, sans-serif';
+      ctx.fillStyle = c.textColor;
+      ctx.fillText('📅 ' + photoData.date, W / 2, y + 80);
+      y += 80;
+    }
+    if (c.showBranding) {
+      ctx.font = 'bold 44px Arial, sans-serif';
+      ctx.fillStyle = c.accentColor;
+      ctx.fillText('Rejoignez Birdex ! 🦅', W / 2, y + 180);
+    }
+  };
+
   // Générer une story selon le template (retourne un Blob)
-  const renderStory = (templateId, photoData, bird) => new Promise((resolve) => {
-    const template = storyTemplates.find(t => t.id === templateId) || storyTemplates[0];
+  const renderStory = (templateId, photoData, bird, cfgOverride) => new Promise((resolve) => {
+    const custom = templateId && templateId.startsWith('custom-')
+      ? customTemplates.find(t => t.id === templateId)
+      : null;
+    const template = cfgOverride
+      ? { id: 'editor', build: (ctx, img, b, pd) => buildCustomTemplate(ctx, img, b, pd, cfgOverride) }
+      : custom
+        ? { id: custom.id, build: (ctx, img, b, pd) => buildCustomTemplate(ctx, img, b, pd, custom.config) }
+        : storyTemplates.find(t => t.id === templateId) || storyTemplates[0];
     const canvas = document.createElement('canvas');
     canvas.width = 1080;
     canvas.height = 1920;
@@ -1211,31 +1389,49 @@ const BirdPokedex = () => {
     const blob = await renderStory(templateId, photoData, bird);
     const file = new File([blob], `birdex-story-${bird.number}.jpg`, { type: 'image/jpeg' });
 
-    const shareData = {
-      files: [file],
-      title: `${bird.nom_francais} - Birdex`,
-      text: `Découverte ${bird.nom_francais} (${bird.nom_scientifique}) sur Birdex ! 🦅`
-    };
+    const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
 
-    // Web Share API avec fichiers (ouvre Instagram Stories sur mobile)
+    // 1) Web Share API — FICHIERS SEULS : sans title/text, toutes les apps
+    //    acceptant des images (dont Instagram) apparaissent dans la feuille de partage
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try {
-        await navigator.share(shareData);
+        await navigator.share({ files: [file] });
         return;
       } catch (err) {
         if (err.name === 'AbortError') return; // Annulé par l'utilisateur
-        console.error('Erreur partage:', err);
+        console.error('Erreur partage fichiers:', err);
       }
     }
-    // Repli : télécharger
-    downloadStory(templateId, photoData, bird);
+
+    // 2) Repli : enregistrer l'image puis ouvrir directement la caméra Story d'Instagram
+    await downloadStory(templateId, photoData, bird);
+
+    if (isMobile) {
+      // Deep link : ouvre l'app Instagram sur la caméra Story
+      window.location.href = 'instagram://story-camera';
+      // Si l'app n'est pas installée, redirection vers le site après 1,5 s
+      setTimeout(() => {
+        if (document.visibilityState === 'visible') {
+          window.open('https://www.instagram.com/', '_blank');
+        }
+      }, 1500);
+    }
+
+    // 3) Instructions affichées dans le modal
+    setStoryHint(
+      isMobile
+        ? "Image enregistrée dans votre galerie 📥 Instagram s'ouvre sur la caméra Story → touchez la vignette galerie et sélectionnez l'image."
+        : "Image téléchargée 📥 Ouvrez Instagram, créez une story et importez l'image depuis vos fichiers."
+    );
   };
 
-  // Aperçu live : régénérer le canvas du story à chaque changement de template
+  // Aperçu live : régénérer le canvas à chaque changement de template ou d'édition
   useEffect(() => {
     if (!activeStory) return;
     let cancelled = false;
-    renderStory(storyTemplate, activeStory.photo, activeStory.bird).then((blob) => {
+    const cfgOverride = storyEditor ? storyEditor.config : undefined;
+    const tid = storyEditor ? 'editor' : storyTemplate;
+    renderStory(tid, activeStory.photo, activeStory.bird, cfgOverride).then((blob) => {
       if (cancelled || !blob) return;
       setStoryPreview((prev) => {
         if (prev) URL.revokeObjectURL(prev);
@@ -1243,7 +1439,7 @@ const BirdPokedex = () => {
       });
     });
     return () => { cancelled = true; };
-  }, [activeStory, storyTemplate]);
+  }, [activeStory, storyTemplate, storyEditor]);
 
   // Bloquer le scroll de fond quand le modal story est ouvert (mobile)
   useEffect(() => {
@@ -1438,7 +1634,225 @@ const BirdPokedex = () => {
       setStoryPreview(null);
       setActiveStory(null);
       setStoryBusy(false);
+      setStoryHint(null);
+      setStoryEditor(null);
     };
+
+    // Mettre à jour un champ de la config en cours d'édition (aperçu live)
+    const updateEditorConfig = (key, value) => {
+      setStoryEditor((prev) => prev ? { ...prev, config: { ...prev.config, [key]: value } } : prev);
+    };
+
+    // ÉDITEUR DE TEMPLATE PERSONNALISÉ
+    if (storyEditor) {
+      const cfg = storyEditor.config;
+      return (
+        <div className="fixed inset-0 bg-black bg-opacity-90 flex items-center justify-center z-[9999] p-0 sm:p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-y-auto overscroll-contain flex flex-col">
+            <div className="bg-gradient-to-r from-indigo-600 to-purple-600 text-white p-4 sm:p-6 rounded-none sm:rounded-t-2xl flex items-center justify-between flex-shrink-0">
+              <div>
+                <h3 className="font-bold text-lg">✏️ {storyEditor.id ? 'Modifier le template' : 'Créer un template'}</h3>
+                <p className="text-sm text-white/80">Aperçu en direct</p>
+              </div>
+              <button
+                onClick={() => setStoryEditor(null)}
+                className="text-white/80 hover:text-white text-xl px-2"
+                title="Retour au choix des designs"
+              >
+                ←
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 space-y-4">
+              {/* Aperçu live */}
+              <div className="mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg relative bg-gray-100">
+                {storyPreview ? (
+                  <img src={storyPreview} alt="Aperçu" className="w-full h-full object-cover" />
+                ) : (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <div className="text-2xl animate-pulse">⏳</div>
+                  </div>
+                )}
+              </div>
+
+              {/* Nom du template */}
+              <input
+                type="text"
+                value={storyEditor.name}
+                onChange={(e) => setStoryEditor((prev) => ({ ...prev, name: e.target.value.slice(0, 40) }))}
+                placeholder="Nom du template"
+                className="w-full px-3 py-2 rounded-lg bg-gray-100 dark:bg-slate-700 text-gray-800 dark:text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+              />
+
+              {/* Disposition de la photo */}
+              <div>
+                <p className="font-bold text-xs mb-2 text-gray-700 dark:text-white">Disposition de la photo</p>
+                <div className="grid grid-cols-4 gap-2">
+                  {[
+                    { id: 'top', label: '⬆️ Haut' },
+                    { id: 'full', label: '🖼️ Plein' },
+                    { id: 'circle', label: '⚪ Cercle' },
+                    { id: 'card', label: '🃏 Carte' }
+                  ].map((l) => (
+                    <button
+                      key={l.id}
+                      onClick={() => updateEditorConfig('layout', l.id)}
+                      className={`px-1 py-2 rounded-lg text-xs font-bold transition border-2 ${
+                        cfg.layout === l.id
+                          ? 'border-purple-500 bg-purple-50 dark:bg-purple-900 text-purple-700 dark:text-white'
+                          : 'border-gray-200 dark:border-slate-600 text-gray-700 dark:text-gray-300'
+                      }`}
+                    >
+                      {l.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Fond */}
+              <div>
+                <p className="font-bold text-xs mb-2 text-gray-700 dark:text-white">Fond</p>
+                <div className="flex items-center gap-2 mb-2">
+                  <button
+                    onClick={() => updateEditorConfig('bgStyle', 'gradient')}
+                    className={`flex-1 py-2 rounded-lg text-xs font-bold border-2 ${
+                      cfg.bgStyle === 'gradient'
+                        ? 'border-purple-500 bg-purple-50 dark:bg-purple-900 text-purple-700 dark:text-white'
+                        : 'border-gray-200 dark:border-slate-600 text-gray-700 dark:text-gray-300'
+                    }`}
+                  >
+                    🌈 Dégradé
+                  </button>
+                  <button
+                    onClick={() => updateEditorConfig('bgStyle', 'solid')}
+                    className={`flex-1 py-2 rounded-lg text-xs font-bold border-2 ${
+                      cfg.bgStyle === 'solid'
+                        ? 'border-purple-500 bg-purple-50 dark:bg-purple-900 text-purple-700 dark:text-white'
+                        : 'border-gray-200 dark:border-slate-600 text-gray-700 dark:text-gray-300'
+                    }`}
+                  >
+                    ▦️ Uni
+                  </button>
+                </div>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-white font-bold">
+                    {cfg.bgStyle === 'solid' ? 'Couleur' : 'Couleur 1'}
+                    <input
+                      type="color"
+                      value={cfg.bgTop}
+                      onChange={(e) => updateEditorConfig('bgTop', e.target.value)}
+                      className="w-9 h-9 rounded cursor-pointer bg-transparent"
+                    />
+                  </label>
+                  {cfg.bgStyle === 'gradient' && (
+                    <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-white font-bold">
+                      Couleur 2
+                      <input
+                        type="color"
+                        value={cfg.bgBottom}
+                        onChange={(e) => updateEditorConfig('bgBottom', e.target.value)}
+                        className="w-9 h-9 rounded cursor-pointer bg-transparent"
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
+
+              {/* Couleurs du texte */}
+              <div>
+                <p className="font-bold text-xs mb-2 text-gray-700 dark:text-white">Texte</p>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-white font-bold">
+                    Principal
+                    <input
+                      type="color"
+                      value={cfg.textColor}
+                      onChange={(e) => updateEditorConfig('textColor', e.target.value)}
+                      className="w-9 h-9 rounded cursor-pointer bg-transparent"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-white font-bold">
+                    Accent
+                    <input
+                      type="color"
+                      value={cfg.accentColor}
+                      onChange={(e) => updateEditorConfig('accentColor', e.target.value)}
+                      className="w-9 h-9 rounded cursor-pointer bg-transparent"
+                    />
+                  </label>
+                </div>
+                <label className="block mt-3 text-xs text-gray-700 dark:text-white font-bold">
+                  Taille du titre : {cfg.titleSize}px
+                  <input
+                    type="range"
+                    min="48"
+                    max="110"
+                    value={cfg.titleSize}
+                    onChange={(e) => updateEditorConfig('titleSize', parseInt(e.target.value, 10))}
+                    className="w-full mt-1 accent-purple-500"
+                  />
+                </label>
+              </div>
+
+              {/* Éléments affichés */}
+              <div>
+                <p className="font-bold text-xs mb-2 text-gray-700 dark:text-white">Éléments affichés</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { key: 'showScientific', label: '🧪 Nom scientifique' },
+                    { key: 'showUser', label: '🦅 Votre pseudo' },
+                    { key: 'showDate', label: '📅 Date' },
+                    { key: 'showBranding', label: '🌐 Badge Birdex' }
+                  ].map((it) => (
+                    <label
+                      key={it.key}
+                      className="flex items-center gap-2 px-2 py-2 rounded-lg bg-gray-100 dark:bg-slate-700 text-xs font-bold text-gray-700 dark:text-white cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={!!cfg[it.key]}
+                        onChange={(e) => updateEditorConfig(it.key, e.target.checked)}
+                        className="accent-purple-500"
+                      />
+                      {it.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {/* Enregistrer / Annuler / Supprimer */}
+              <div className="space-y-2 pt-1">
+                <button
+                  onClick={async () => {
+                    setStoryBusy(true);
+                    const ok = await saveCustomTemplate(storyEditor);
+                    setStoryBusy(false);
+                    if (ok) setStoryEditor(null);
+                  }}
+                  disabled={storyBusy}
+                  className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-bold py-3 rounded-xl transition disabled:opacity-50"
+                >
+                  {storyBusy ? '⏳ Enregistrement...' : (storyEditor.id ? '💾 Mettre à jour' : '💾 Enregistrer')}
+                </button>
+                {storyEditor.id && (
+                  <button
+                    onClick={async () => {
+                      setStoryBusy(true);
+                      const ok = await deleteCustomTemplate(storyEditor.id);
+                      setStoryBusy(false);
+                      if (ok) setStoryEditor(null);
+                    }}
+                    disabled={storyBusy}
+                    className="w-full bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300 font-bold py-2 rounded-xl text-sm"
+                  >
+                    🗑️ Supprimer ce template
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
 
     return (
       // z-[9999] : passe au-dessus des panes Leaflet (z-index jusqu'à ~1000)
@@ -1454,7 +1868,7 @@ const BirdPokedex = () => {
           </div>
           <div className="p-4 sm:p-6 space-y-4">
             {/* Aperçu du design généré (canvas réel du template sélectionné) */}
-            <div className="mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg relative bg-gray-100 dark:bg-slate-700">
+            <div className="mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg relative bg-gray-100">
               {storyPreview ? (
                 <img
                   src={storyPreview}
@@ -1479,12 +1893,46 @@ const BirdPokedex = () => {
                     className={`px-3 py-2 rounded-lg font-bold text-sm transition border-2 ${
                       storyTemplate === t.id
                         ? 'border-purple-500 bg-purple-50 dark:bg-purple-900 text-purple-700 dark:text-white'
-                        : 'border-gray-200 dark:border-slate-600 text-gray-600 dark:text-gray-300 hover:border-purple-300'
+                        : 'border-gray-200 dark:border-slate-600 text-gray-700 dark:text-gray-300 hover:border-purple-300'
                     }`}
                   >
                     {t.emoji} {t.name}
                   </button>
                 ))}
+                {customTemplates.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setStoryTemplate(t.id)}
+                    className={`px-3 py-2 rounded-lg font-bold text-sm transition border-2 ${
+                      storyTemplate === t.id
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900 text-indigo-700 dark:text-white'
+                        : 'border-gray-200 dark:border-slate-600 text-gray-700 dark:text-gray-300 hover:border-indigo-300'
+                    }`}
+                  >
+                    <span className="flex items-center justify-between w-full">
+                      <span className="truncate">⭐ {t.name}</span>
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setStoryEditor({ id: t.id, name: t.name, config: { ...defaultCustomConfig, ...(t.config || {}) } });
+                        }}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        className="text-gray-400 hover:text-indigo-600 flex-shrink-0"
+                        title="Modifier ce template"
+                      >
+                        ✏️
+                      </span>
+                    </span>
+                  </button>
+                ))}
+                <button
+                  onClick={() => setStoryEditor({ id: null, name: 'Mon template', config: { ...defaultCustomConfig } })}
+                  className="px-3 py-2 rounded-lg font-bold text-sm transition border-2 border-dashed border-purple-400 text-purple-600 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-900"
+                >
+                  ＋ Créer
+                </button>
               </div>
             </div>
 
@@ -1514,15 +1962,22 @@ const BirdPokedex = () => {
               </button>
             </div>
 
-            <p className="text-xs text-gray-500 dark:text-gray-400 text-center">
-              Le partage ouvre le panneau natif de votre téléphone, où vous pourrez choisir « Story Instagram ». Si le partage n'est pas disponible, l'image est téléchargée.
-            </p>
+            {storyHint ? (
+              <div className="bg-yellow-50 dark:bg-yellow-900 border border-yellow-300 dark:border-yellow-700 rounded-lg p-3">
+                <p className="text-xs text-yellow-800 dark:text-yellow-200 text-center font-medium">
+                  💡 {storyHint}
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-gray-500 dark:text-gray-400 text-center">
+                Le partage ouvre le panneau natif de votre téléphone, où vous pourrez choisir « Story Instagram ». Si le partage n'est pas disponible, l'image est téléchargée.
+              </p>
+            )}
           </div>
         </div>
       </div>
     );
   };
-
   // Garde : seulement pour les vues qui affichent tout le compte (gallery/stats/map/capture/edit),
   // et uniquement pendant le chargement effectif (loadingPhotos). La vue détail charge par oiseau
   // (loadBirdPhotos) et n'est donc pas bloquée ici.

@@ -250,6 +250,11 @@ def add_profile_columns():
             c.execute("ALTER TABLE users ADD COLUMN profile_listed INTEGER DEFAULT 1")
             logger.info("✓ Colonne profile_listed ajoutée à la table users")
 
+        # Templates de story personnalisés (JSON)
+        if 'story_templates' not in columns:
+            c.execute("ALTER TABLE users ADD COLUMN story_templates TEXT")
+            logger.info("✓ Colonne story_templates ajoutée à la table users")
+
         conn.commit()
     except Exception as e:
         logger.error(f"Erreur lors de l'ajout des colonnes de profil: {e}")
@@ -1264,6 +1269,102 @@ def update_profile_listed():
     conn.commit()
     conn.close()
     return jsonify({"status": "success", "profile_listed": profile_listed})
+
+# ============================================================================
+# TEMPLATES DE STORY PERSONNALISÉS
+# ============================================================================
+
+@app.route('/api/story-templates', methods=['GET'])
+def get_story_templates():
+    """Retourne les templates de story personnalisés de l'utilisateur"""
+    if 'user_id' not in session:
+        return jsonify({"error": "Non authentifié"}), 401
+
+    user_id = session['user_id']
+    conn = get_db()
+    c = conn.cursor()
+    row = c.execute("SELECT story_templates FROM users WHERE id = ?", (user_id,)).fetchone()
+    conn.close()
+
+    try:
+        templates = json.loads(row['story_templates']) if row and row['story_templates'] else []
+    except (ValueError, TypeError):
+        templates = []
+    return jsonify({"templates": templates})
+
+@app.route('/api/story-templates', methods=['POST'])
+def save_story_template():
+    """Crée ou met à jour un template de story personnalisé"""
+    if 'user_id' not in session:
+        return jsonify({"error": "Non authentifié"}), 401
+
+    data = request.json or {}
+    template_id = data.get('id')
+    name = (data.get('name') or 'Mon template').strip()[:40]
+    config = data.get('config')
+
+    if not isinstance(config, dict):
+        return jsonify({"error": "config (objet) requis"}), 400
+
+    user_id = session['user_id']
+    conn = get_db()
+    c = conn.cursor()
+    row = c.execute("SELECT story_templates FROM users WHERE id = ?", (user_id,)).fetchone()
+    try:
+        templates = json.loads(row['story_templates']) if row and row['story_templates'] else []
+    except (ValueError, TypeError):
+        templates = []
+    if not isinstance(templates, list):
+        templates = []
+
+    if template_id:
+        # Mise à jour d'un template existant (appartenance vérifiée)
+        idx = next((i for i, t in enumerate(templates) if t.get('id') == template_id), None)
+        if idx is None:
+            conn.close()
+            return jsonify({"error": "Template introuvable"}), 404
+        templates[idx] = {**templates[idx], 'name': name, 'config': config}
+    else:
+        # Nouveau template (id généré côté serveur)
+        template_id = f"custom-{uuid.uuid4().hex[:8]}"
+        templates.append({'id': template_id, 'name': name, 'config': config})
+
+    if len(templates) > 10:
+        conn.close()
+        return jsonify({"error": "Limite de 10 templates personnalisés atteinte"}), 400
+
+    c.execute("UPDATE users SET story_templates = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+              (json.dumps(templates), user_id))
+    conn.commit()
+    conn.close()
+
+    return jsonify({"status": "success", "id": template_id, "templates": templates})
+
+@app.route('/api/story-templates/<template_id>', methods=['DELETE'])
+def delete_story_template(template_id):
+    """Supprime un template de story personnalisé"""
+    if 'user_id' not in session:
+        return jsonify({"error": "Non authentifié"}), 401
+
+    user_id = session['user_id']
+    conn = get_db()
+    c = conn.cursor()
+    row = c.execute("SELECT story_templates FROM users WHERE id = ?", (user_id,)).fetchone()
+    try:
+        templates = json.loads(row['story_templates']) if row and row['story_templates'] else []
+    except (ValueError, TypeError):
+        templates = []
+
+    new_templates = [t for t in templates if t.get('id') != template_id]
+    if len(new_templates) == len(templates):
+        conn.close()
+        return jsonify({"error": "Template introuvable"}), 404
+
+    c.execute("UPDATE users SET story_templates = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+              (json.dumps(new_templates), user_id))
+    conn.commit()
+    conn.close()
+    return jsonify({"status": "success", "templates": new_templates})
 
 @app.route('/api/profiles', methods=['GET'])
 def get_public_profiles():

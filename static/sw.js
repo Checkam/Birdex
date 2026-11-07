@@ -74,6 +74,7 @@ self.addEventListener('fetch', (event) => {
       url.pathname.startsWith('/api/share') ||
       url.pathname.startsWith('/api/profiles') ||
       url.pathname.startsWith('/api/profile') ||
+      url.pathname.startsWith('/api/story-templates') ||
       url.pathname.startsWith('/api/admin')) {
     event.respondWith(fetch(request));
     return;
