@@ -1372,18 +1372,19 @@ def get_public_profiles():
     conn = get_db()
     c = conn.cursor()
 
+    # Comptages par sous-requêtes : évite le produit cartésien
+    # (106 découvertes x 113 photos = 11978 au lieu de 113)
     profiles = c.execute("""
         SELECT u.id, u.username, u.profile_photo, u.visit_count,
                u.last_active, u.share_token, u.created_at,
-               COUNT(DISTINCT d.bird_number) as discovered_count,
-               COUNT(p.id) as total_photos
+               (SELECT COUNT(DISTINCT d.bird_number) FROM discoveries d
+                WHERE d.user_id = u.id) as discovered_count,
+               (SELECT COUNT(p.id) FROM photos p
+                WHERE p.user_id = u.id) as total_photos
         FROM users u
-        LEFT JOIN discoveries d ON u.id = d.user_id
-        LEFT JOIN photos p ON u.id = p.user_id
         WHERE u.share_token IS NOT NULL
           AND u.share_token != ''
           AND (u.profile_listed IS NULL OR u.profile_listed = 1)
-        GROUP BY u.id
         ORDER BY u.last_active IS NULL, u.last_active DESC
     """).fetchall()
 
