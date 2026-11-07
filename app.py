@@ -938,6 +938,61 @@ def get_discoveries_light():
     cache.set(cache_key, result, timeout=300)
     return jsonify(result)
 
+@app.route('/api/discoveries/bird/<bird_number>', methods=['GET'])
+def get_bird_discoveries(bird_number):
+    """Retourne les photos et infos d'UN SEUL oiseau (léger, pour la vue détail)"""
+    if 'user_id' not in session:
+        return jsonify({"error": "Non authentifie"}), 401
+
+    user_id = session['user_id']
+    conn = get_db()
+    c = conn.cursor()
+
+    discovery = c.execute("""
+        SELECT d.bird_number, d.discovered_at,
+               p.id as photo_id, p.photo_data, p.photo_thumbnail,
+               p.location, p.city, p.region, p.country, p.coordinates,
+               p.date, p.sex, p.note
+        FROM discoveries d
+        LEFT JOIN photos p ON d.id = p.discovery_id
+        WHERE d.user_id = ? AND d.bird_number = ?
+        ORDER BY p.created_at
+    """, (user_id, bird_number)).fetchall()
+
+    conn.close()
+
+    if not discovery or not discovery[0]['bird_number']:
+        return jsonify({"error": "Découverte introuvable"}), 404
+
+    photos = []
+    for row in discovery:
+        if row['photo_id']:
+            coordinates = row['coordinates']
+            if coordinates and isinstance(coordinates, str):
+                try:
+                    coordinates = json.loads(coordinates)
+                except:
+                    coordinates = ''
+            photos.append({
+                'id': row['photo_id'],
+                'photo': row['photo_data'],
+                'thumbnail': row['photo_thumbnail'],
+                'location': row['location'],
+                'city': row['city'],
+                'region': row['region'],
+                'country': row['country'],
+                'coordinates': coordinates,
+                'date': row['date'],
+                'sex': row['sex'],
+                'note': row['note']
+            })
+
+    return jsonify({
+        "bird_number": bird_number,
+        "discovered_at": discovery[0]['discovered_at'],
+        "photos": photos
+    })
+
 @app.route('/api/photo/<bird_number>/<int:photo_id>', methods=['GET'])
 def get_photo(bird_number, photo_id):
     """Endpoint pour servir une photo individuelle"""
