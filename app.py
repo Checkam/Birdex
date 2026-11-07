@@ -263,6 +263,19 @@ add_profile_columns()
 # ============================================================================
 
 @app.before_request
+def adjust_session_cookie_security():
+    """Adapte les cookies de session au protocole utilisé.
+    En HTTPS (production via Nginx) : cookie Secure + SameSite=None (PWA).
+    En HTTP (docker local / test) : cookie non-secure + SameSite=Lax,
+    sinon le navigateur ne renvoie pas le cookie au rechargement -> déconnexion."""
+    if request.is_secure:
+        app.config['SESSION_COOKIE_SECURE'] = True
+        app.config['SESSION_COOKIE_SAMESITE'] = None
+    else:
+        app.config['SESSION_COOKIE_SECURE'] = False
+        app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+
+@app.before_request
 def log_request_info():
     """Log uniquement les POST pour debugging + met à jour last_active"""
     # Mettre à jour la dernière activité de l'utilisateur connecté (uniquement sur les appels API,
