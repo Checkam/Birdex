@@ -1440,15 +1440,17 @@ def get_admin_stats():
     storage = c.execute("SELECT SUM(file_size) as total FROM photos").fetchone()
     storage_mb = (storage['total'] or 0) / (1024 * 1024)
 
+    # Comptages par sous-requêtes : évite le produit cartésien
+    # (découvertes x photos multipliaient les compteurs)
     user_stats = c.execute("""
         SELECT u.id, u.username, u.created_at,
-               COUNT(DISTINCT d.id) as discoveries_count,
-               COUNT(p.id) as photos_count,
-               SUM(p.file_size) as storage_used
+               (SELECT COUNT(d.id) FROM discoveries d
+                WHERE d.user_id = u.id) as discoveries_count,
+               (SELECT COUNT(p.id) FROM photos p
+                WHERE p.user_id = u.id) as photos_count,
+               (SELECT SUM(p.file_size) FROM photos p
+                WHERE p.user_id = u.id) as storage_used
         FROM users u
-        LEFT JOIN discoveries d ON u.id = d.user_id
-        LEFT JOIN photos p ON u.id = p.user_id
-        GROUP BY u.id
         ORDER BY u.created_at DESC
     """).fetchall()
 
