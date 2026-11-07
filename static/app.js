@@ -437,6 +437,12 @@ const BirdPokedex = () => {
   const [profileListed, setProfileListed] = useState(true); // Visible dans l'annuaire
   const [showProfilePhotoPicker, setShowProfilePhotoPicker] = useState(false); // Sélecteur photo de profil
   const [adminViewedPhotos, setAdminViewedPhotos] = useState(null); // Photos d'un compte (admin)
+  const [activeStory, setActiveStory] = useState(null); // { photo, bird } pour le générateur de story
+  const [storyTemplate, setStoryTemplate] = useState('classic'); // Template de story sélectionné
+  const [storyBusy, setStoryBusy] = useState(false); // Génération en cours
+  const [photosLoaded, setPhotosLoaded] = useState(false); // Photos complètes chargées ?
+  const [loadingPhotos, setLoadingPhotos] = useState(false); // Chargement des photos en cours
+  const [photosError, setPhotosError] = useState(false); // Échec du chargement des photos
 
   // Vérifier la session utilisateur au chargement
   useEffect(() => {
@@ -605,17 +611,71 @@ const BirdPokedex = () => {
     }
   };
 
+  // Chargement léger au démarrage : uniquement les métadonnées (compteurs), pas les photos.
+  // La liste n'a besoin que des compteurs -> chargement très rapide en réseau lent.
   const loadDiscoveries = async () => {
+    try {
+      const response = await fetch('/api/discoveries/metadata', { credentials: 'same-origin' });
+      if (response.ok) {
+        const meta = await response.json();
+        const light = {};
+        Object.entries(meta.birds || {}).forEach(([num, b]) => {
+          // Objets vides de la bonne longueur pour que la liste affiche les bons compteurs
+          light[num] = { photos: Array(b.photo_count || 0).fill({}) };
+        });
+        setDiscoveries(light);
+        setPhotosLoaded(false);
+        setPhotosError(false);
+      }
+    } catch (error) {
+      console.error('Erreur de chargement:', error);
+      // En cas d'échec, recharger avec l'ancienne méthode pour ne pas bloquer l'app
+      fallbackLoadDiscoveries();
+    }
+  };
+
+  // Repli : ancienne méthode (photos complètes) en cas d'échec des métadonnées
+  const fallbackLoadDiscoveries = async () => {
     try {
       const response = await fetch('/api/discoveries/light', { credentials: 'same-origin' });
       if (response.ok) {
         const data = await response.json();
         setDiscoveries(data);
+        setPhotosLoaded(true);
       }
     } catch (error) {
-      console.error('Erreur de chargement:', error);
+      console.error('Erreur chargement de secours:', error);
     }
   };
+
+  // Chargement complet : photos réelles (utilisé uniquement quand on accède à une vue photos)
+  const loadFullPhotos = async () => {
+    if (photosLoaded || loadingPhotos) return;
+    setLoadingPhotos(true);
+    try {
+      const response = await fetch('/api/discoveries/light', { credentials: 'same-origin' });
+      if (response.ok) {
+        const data = await response.json();
+        setDiscoveries(data);
+        setPhotosLoaded(true);
+        setPhotosError(false);
+      } else {
+        setPhotosError(true);
+      }
+    } catch (error) {
+      console.error('Erreur de chargement photos:', error);
+      setPhotosError(true);
+    }
+    setLoadingPhotos(false);
+  };
+
+  // Charger les photos complètes dès qu'on entre dans une vue qui en a besoin
+  useEffect(() => {
+    const photoViews = ['detail', 'gallery', 'stats', 'map', 'capture', 'edit'];
+    if (user && photoViews.includes(view)) {
+      loadFullPhotos();
+    }
+  }, [view, user]);
 
   const addDebugLog = (message, type = 'info') => {
     const timestamp = new Date().toLocaleTimeString();
@@ -856,69 +916,295 @@ const BirdPokedex = () => {
     }
   };
 
-  // Générer et télécharger une image pour Instagram Story (1080x1920)
-  const generateStoryImage = (photoData, bird) => {
+  // Uploader une photo de profil directement depuis l'appareil
+  const uploadProfilePhoto = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      alert('❌ Veuillez choisir une image');
+      e.target.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      try {
+        // Compresser côté client (image carrée 400x400 max)
+        const compressed = await compressImage(reader.result, 800, 0.8);
+        const response = await fetch('/api/profile/photo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ photo: compressed })
+        });
+        const data = await response.json();
+        if (response.ok) {
+          setProfilePhoto(data.profile_photo);
+          setShowProfilePhotoPicker(false);
+          alert('✅ Photo de profil mise à jour !');
+        } else {
+          alert('❌ ' + (data.error || 'Erreur'));
+        }
+      } catch (error) {
+        console.error('Erreur:', error);
+        alert('❌ Erreur lors de l\'envoi de la photo de profil');
+      }
+      e.target.value = '';
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Définitions des templates de story (1080x1920)
+  const storyTemplates = [
+    {
+      id: 'classic',
+      name: 'Classique',
+      emoji: '🎨',
+      build: (ctx, img, bird, photoData, user) => {
+        // Fond dégradé
+        const grad = ctx.createLinearGradient(0, 0, 0, 1920);
+        grad.addColorStop(0, '#ef4444');
+        grad.addColorStop(1, '#7c3aed');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 1080, 1920);
+
+        // Photo en haut
+        drawCover(ctx, img, 0, 0, 1080, 1080);
+
+        // Barre en bas
+        ctx.fillStyle = 'rgba(0,0,0,0.55)';
+        ctx.fillRect(0, 1080, 1080, 840);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 72px Arial, sans-serif';
+        ctx.fillText(bird.nom_francais, 540, 1260);
+        ctx.font = 'italic 44px Arial, sans-serif';
+        ctx.fillStyle = '#facc15';
+        ctx.fillText(bird.nom_scientifique, 540, 1335);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 60px Arial, sans-serif';
+        ctx.fillText(`🦅 ${user.username}`, 540, 1500);
+        ctx.font = '40px Arial, sans-serif';
+        ctx.fillText('Birdex - Découverte d\'oiseau', 540, 1580);
+        ctx.fillText('📅 ' + (photoData.date || 'Date inconnue'), 540, 1650);
+
+        ctx.font = 'bold 34px Arial, sans-serif';
+        ctx.fillStyle = '#93c5fd';
+        ctx.fillText('Rejoignez Birdex ! 🦅', 540, 1760);
+      }
+    },
+    {
+      id: 'photo',
+      name: 'Photo plein cadre',
+      emoji: '📸',
+      build: (ctx, img, bird, photoData, user) => {
+        // Photo plein écran (couvre tout)
+        drawCover(ctx, img, 0, 0, 1080, 1920);
+
+        // Voile sombre en bas
+        const g = ctx.createLinearGradient(0, 1200, 0, 1920);
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(1, 'rgba(0,0,0,0.85)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 1200, 1080, 720);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.font = 'bold 70px Arial, sans-serif';
+        ctx.fillText(bird.nom_francais, 60, 1400);
+        ctx.font = 'italic 42px Arial, sans-serif';
+        ctx.fillStyle = '#facc15';
+        ctx.fillText(bird.nom_scientifique, 60, 1465);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 44px Arial, sans-serif';
+        ctx.fillText(`🦅 ${user.username}`, 60, 1560);
+        ctx.font = '34px Arial, sans-serif';
+        ctx.fillText('📅 ' + (photoData.date || 'Date inconnue'), 60, 1620);
+        ctx.fillText('Birdex · Découverte d\'oiseau', 60, 1670);
+      }
+    },
+    {
+      id: 'minimal',
+      name: 'Minimal',
+      emoji: '⬜',
+      build: (ctx, img, bird, photoData, user) => {
+        // Fond blanc
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 0, 1080, 1920);
+
+        // Photo avec cadre
+        drawCover(ctx, img, 140, 180, 800, 800);
+
+        // Texte sombre
+        ctx.fillStyle = '#1e293b';
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 78px Arial, sans-serif';
+        ctx.fillText(bird.nom_francais, 540, 1120);
+        ctx.font = 'italic 46px Arial, sans-serif';
+        ctx.fillStyle = '#64748b';
+        ctx.fillText(bird.nom_scientifique, 540, 1190);
+
+        ctx.font = 'bold 52px Arial, sans-serif';
+        ctx.fillStyle = '#0f172a';
+        ctx.fillText(`🦅 ${user.username}`, 540, 1380);
+        ctx.font = '38px Arial, sans-serif';
+        ctx.fillStyle = '#64748b';
+        ctx.fillText('📅 ' + (photoData.date || 'Date inconnue'), 540, 1450);
+        ctx.fillText('Découverte Birdex', 540, 1520);
+
+        ctx.font = 'bold 36px Arial, sans-serif';
+        ctx.fillStyle = '#6366f1';
+        ctx.fillText('Rejoignez Birdex ! 🦅', 540, 1680);
+      }
+    },
+    {
+      id: 'night',
+      name: 'Nuit',
+      emoji: '🌙',
+      build: (ctx, img, bird, photoData, user) => {
+        // Fond sombre
+        const g = ctx.createLinearGradient(0, 0, 0, 1920);
+        g.addColorStop(0, '#0f172a');
+        g.addColorStop(1, '#1e1b4b');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 1080, 1920);
+
+        // Petites étoiles
+        ctx.fillStyle = '#ffffff';
+        for (let i = 0; i < 40; i++) {
+          const x = (i * 137) % 1080;
+          const y = (i * 71) % 1400;
+          ctx.globalAlpha = 0.4 + (i % 5) * 0.12;
+          ctx.beginPath();
+          ctx.arc(x, y, 2 + (i % 3), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // Photo en cercle
+        drawCirclePhoto(ctx, img, 540, 480, 300);
+
+        ctx.fillStyle = '#f1f5f9';
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 78px Arial, sans-serif';
+        ctx.fillText(bird.nom_francais, 540, 900);
+        ctx.font = 'italic 46px Arial, sans-serif';
+        ctx.fillStyle = '#a5b4fc';
+        ctx.fillText(bird.nom_scientifique, 540, 970);
+
+        ctx.font = 'bold 52px Arial, sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(`🦅 ${user.username}`, 540, 1120);
+        ctx.font = '38px Arial, sans-serif';
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText('📅 ' + (photoData.date || 'Date inconnue'), 540, 1190);
+        ctx.fillText('Découverte Birdex · Story', 540, 1260);
+
+        ctx.font = 'bold 36px Arial, sans-serif';
+        ctx.fillStyle = '#818cf8';
+        ctx.fillText('Rejoignez Birdex ! 🦅', 540, 1420);
+      }
+    }
+  ];
+
+  // Aide : couvrir une zone avec l'image (recadrage)
+  const drawCover = (ctx, img, x, y, w, h) => {
+    const scale = Math.max(w / img.width, h / img.height);
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    const dx = x + (w - dw) / 2;
+    const dy = y + (h - dh) / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.drawImage(img, dx, dy, dw, dh);
+    ctx.restore();
+  };
+
+  // Aide : photo en cercle
+  const drawCirclePhoto = (ctx, img, cx, cy, radius) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+    const side = radius * 2;
+    const scale = Math.max(side / img.width, side / img.height);
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+    ctx.restore();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+
+  // Générer une story selon le template (retourne un Blob)
+  const renderStory = (templateId, photoData, bird) => new Promise((resolve) => {
+    const template = storyTemplates.find(t => t.id === templateId) || storyTemplates[0];
     const canvas = document.createElement('canvas');
     canvas.width = 1080;
     canvas.height = 1920;
     const ctx = canvas.getContext('2d');
 
-    // Fond dégradé
-    const grad = ctx.createLinearGradient(0, 0, 0, 1920);
-    grad.addColorStop(0, '#ef4444');
-    grad.addColorStop(1, '#7c3aed');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 1080, 1920);
-
-    // Photo de l'oiseau
     const img = new Image();
     img.onload = () => {
-      // Calculer pour couvrir la zone photo (1080x1080 en haut)
-      const targetW = 1080, targetH = 1080;
-      const scale = Math.max(targetW / img.width, targetH / img.height);
-      const w = img.width * scale;
-      const h = img.height * scale;
-      const dx = (targetW - w) / 2;
-      const dy = (targetH - h) / 2;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, 0, targetW, targetH);
-      ctx.clip();
-      ctx.drawImage(img, dx, dy, w, h);
-      ctx.restore();
-
-      // Barre en bas pour le texte
-      ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      ctx.fillRect(0, 1080, 1080, 840);
-
-      // Texte
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.font = 'bold 72px Arial, sans-serif';
-      ctx.fillText(bird.nom_francais, 540, 1260);
-      ctx.font = 'italic 44px Arial, sans-serif';
-      ctx.fillStyle = '#facc15';
-      ctx.fillText(bird.nom_scientifique, 540, 1335);
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 60px Arial, sans-serif';
-      ctx.fillText(`🦅 ${user.username}`, 540, 1500);
-      ctx.font = '40px Arial, sans-serif';
-      ctx.fillText('Birdex - Découverte d\'oiseau', 540, 1580);
-      ctx.fillText('📅 ' + (photoData.date || 'Date inconnue'), 540, 1650);
-
-      // Lien
-      ctx.font = 'bold 34px Arial, sans-serif';
-      ctx.fillStyle = '#93c5fd';
-      ctx.fillText('Rejoignez Birdex ! 🦅', 540, 1760);
-
-      // Télécharger
-      const link = document.createElement('a');
-      link.download = `birdex-story-${bird.number}.jpg`;
-      link.href = canvas.toDataURL('image/jpeg', 0.9);
-      link.click();
+      template.build(ctx, img, bird, photoData, user);
+      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.9);
+    };
+    img.onerror = () => {
+      // Si l'image ne charge pas, utiliser un fond vide
+      const grad = ctx.createLinearGradient(0, 0, 0, 1920);
+      grad.addColorStop(0, '#ef4444');
+      grad.addColorStop(1, '#7c3aed');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 1080, 1920);
+      template.build(ctx, img, bird, photoData, user);
+      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.9);
     };
     img.src = photoData.photo || photoData.thumbnail;
+  });
+
+  // Télécharger la story
+  const downloadStory = async (templateId, photoData, bird) => {
+    const blob = await renderStory(templateId, photoData, bird);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.download = `birdex-story-${bird.number}.jpg`;
+    link.href = url;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Partager directement (ouvre le panneau de partage natif -> Instagram)
+  const shareStory = async (templateId, photoData, bird) => {
+    const blob = await renderStory(templateId, photoData, bird);
+    const file = new File([blob], `birdex-story-${bird.number}.jpg`, { type: 'image/jpeg' });
+
+    const shareData = {
+      files: [file],
+      title: `${bird.nom_francais} - Birdex`,
+      text: `Découverte ${bird.nom_francais} (${bird.nom_scientifique}) sur Birdex ! 🦅`
+    };
+
+    // Web Share API avec fichiers (ouvre Instagram Stories sur mobile)
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (err) {
+        if (err.name === 'AbortError') return; // Annulé par l'utilisateur
+        console.error('Erreur partage:', err);
+      }
+    }
+    // Repli : télécharger
+    downloadStory(templateId, photoData, bird);
   };
 
   const handlePhotoUpload = (e) => {
@@ -1089,6 +1375,20 @@ const BirdPokedex = () => {
   );
 
   const currentTheme = themes[theme];
+
+  // Garde : pour les vues nécessitant les photos réelles, attendre le chargement
+  // (sauf en cas d'échec réseau : dans ce cas on affiche quand même la vue)
+  const photoViewsNeedingData = ['detail', 'gallery', 'stats', 'map', 'capture', 'edit'];
+  if (user && photoViewsNeedingData.includes(view) && !photosLoaded && !photosError) {
+    return (
+      <div className={`min-h-screen ${currentTheme.bg} p-4 flex items-center justify-center`}>
+        <div className="text-center">
+          <div className="text-5xl mb-4">⏳</div>
+          <p className={`${currentTheme.text}`}>Chargement de vos photos...</p>
+        </div>
+      </div>
+    );
+  }
 
   // Vue Authentification
   if (view === 'auth') {
@@ -2138,7 +2438,10 @@ const BirdPokedex = () => {
                               ✏️ Modifier cette observation
                             </button>
                             <button
-                              onClick={() => generateStoryImage(photo, selectedBird)}
+                              onClick={() => {
+                                setActiveStory({ photo, bird: selectedBird });
+                                setStoryTemplate('classic');
+                              }}
                               className="w-full mt-2 bg-gradient-to-r from-purple-500 to-pink-500 text-white py-2 px-3 rounded text-xs font-bold hover:from-purple-600 hover:to-pink-600 transition flex items-center justify-center gap-1"
                             >
                               📱 Story Instagram
@@ -2237,6 +2540,7 @@ const BirdPokedex = () => {
           </div>
         </div>
       )}
+      <StoryModal />
     </>
     );
   }
@@ -2907,7 +3211,7 @@ const BirdPokedex = () => {
                 🖼️ Photo de profil
               </h3>
               <p className="text-sm text-gray-700 dark:text-gray-300 mb-3">
-                Choisissez une de vos photos comme photo de profil. Elle apparaît sur votre profil public et dans l'annuaire.
+                Importez une image ou choisissez une de vos photos de découverte comme photo de profil. Elle apparaît sur votre profil public et dans l'annuaire.
               </p>
               <div className="flex items-center gap-4 mb-3">
                 <div className="w-20 h-20 rounded-full overflow-hidden border-4 border-white shadow-lg bg-blue-400 flex items-center justify-center text-4xl flex-shrink-0">
@@ -2918,11 +3222,17 @@ const BirdPokedex = () => {
                   )}
                 </div>
                 <div className="flex flex-col gap-2">
+                  <label className="cursor-pointer">
+                    <span className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm px-4 py-2 rounded-lg transition inline-block">
+                      📤 Importer une image
+                    </span>
+                    <input type="file" accept="image/*" className="hidden" onChange={uploadProfilePhoto} />
+                  </label>
                   <button
                     onClick={() => setShowProfilePhotoPicker(!showProfilePhotoPicker)}
                     className="bg-purple-600 hover:bg-purple-700 text-white font-bold text-sm px-4 py-2 rounded-lg transition"
                   >
-                    {profilePhoto ? '📷 Changer' : '📷 Choisir une photo'}
+                    {profilePhoto ? '📷 Changer (mes photos)' : '📷 Choisir parmi mes photos'}
                   </button>
                   {profilePhoto && (
                     <button
@@ -3511,6 +3821,88 @@ const BirdPokedex = () => {
       </div>
     );
   }
+
+  // Sélecteur de template + partage de story Instagram
+  const StoryModal = () => {
+    if (!activeStory) return null;
+
+    const close = () => { setActiveStory(null); setStoryBusy(false); };
+
+    return (
+      <div className="fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center z-[60] p-3 sm:p-4">
+        <div className="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto">
+          <div className="bg-gradient-to-r from-purple-600 to-pink-600 text-white p-4 flex items-center justify-between rounded-t-2xl">
+            <div>
+              <h3 className="font-bold text-lg">📱 Story Instagram</h3>
+              <p className="text-sm text-white/80">{activeStory.bird.nom_francais}</p>
+            </div>
+            <button onClick={close} className="text-white hover:text-purple-200 text-2xl">✕</button>
+          </div>
+
+          <div className="p-4 space-y-4">
+            {/* Aperçu du template sélectionné */}
+            <div className="mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg">
+              <img
+                src={activeStory.photo.photo || activeStory.photo.thumbnail}
+                alt="Aperçu story"
+                className="w-full h-full object-cover"
+              />
+            </div>
+
+            {/* Choix du template */}
+            <div>
+              <p className="font-bold text-sm mb-2 text-gray-700 dark:text-white">Choisissez un design</p>
+              <div className="grid grid-cols-2 gap-2">
+                {storyTemplates.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setStoryTemplate(t.id)}
+                    className={`px-3 py-2 rounded-lg font-bold text-sm transition border-2 ${
+                      storyTemplate === t.id
+                        ? 'border-purple-500 bg-purple-50 dark:bg-purple-900 text-purple-700 dark:text-white'
+                        : 'border-gray-200 dark:border-slate-600 text-gray-600 dark:text-gray-300 hover:border-purple-300'
+                    }`}
+                  >
+                    {t.emoji} {t.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="space-y-2">
+              <button
+                onClick={async () => {
+                  setStoryBusy(true);
+                  await shareStory(storyTemplate, activeStory.photo, activeStory.bird);
+                  setStoryBusy(false);
+                }}
+                disabled={storyBusy}
+                className="w-full bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-600 hover:to-rose-600 text-white font-bold py-3 rounded-xl transition disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {storyBusy ? '⏳ Génération...' : '📤 Partager sur Instagram'}
+              </button>
+              <button
+                onClick={async () => {
+                  setStoryBusy(true);
+                  await downloadStory(storyTemplate, activeStory.photo, activeStory.bird);
+                  setStoryBusy(false);
+                }}
+                disabled={storyBusy}
+                className="w-full bg-gray-200 dark:bg-slate-600 text-gray-700 dark:text-white font-bold py-3 rounded-xl hover:bg-gray-300 dark:hover:bg-slate-500 transition disabled:opacity-50"
+              >
+                ⬇️ Télécharger l'image
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-500 dark:text-gray-400 text-center">
+              Le partage ouvre le panneau natif de votre téléphone, où vous pourrez choisir « Story Instagram ». Si le partage n'est pas disponible, l'image est téléchargée.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   // Panneau de debug pour admin (visible partout)
   const DebugPanel = () => {
