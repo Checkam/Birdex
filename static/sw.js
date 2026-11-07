@@ -1,5 +1,5 @@
-const CACHE_NAME = 'birdex-v2.0';
-const RUNTIME_CACHE = 'birdex-runtime-v2.0';
+const CACHE_NAME = 'birdex-v2.2';
+const RUNTIME_CACHE = 'birdex-runtime-v2.2';
 
 // Ressources à mettre en cache lors de l'installation
 // NOTE: Only cache own files. CDN resources like tailwindcss.com

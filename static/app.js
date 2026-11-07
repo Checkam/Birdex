@@ -440,6 +440,7 @@ const BirdPokedex = () => {
   const [activeStory, setActiveStory] = useState(null); // { photo, bird } pour le générateur de story
   const [storyTemplate, setStoryTemplate] = useState('classic'); // Template de story sélectionné
   const [storyBusy, setStoryBusy] = useState(false); // Génération en cours
+  const [storyPreview, setStoryPreview] = useState(null); // Aperçu du canvas généré (blob URL)
   const [photosLoaded, setPhotosLoaded] = useState(false); // Photos complètes chargées ?
   const [loadingPhotos, setLoadingPhotos] = useState(false); // Chargement des photos en cours
   const [photosError, setPhotosError] = useState(false); // Échec du chargement des photos
@@ -648,7 +649,30 @@ const BirdPokedex = () => {
     }
   };
 
-  // Chargement complet : photos réelles (utilisé uniquement quand on accède à une vue photos)
+  // Chargement des photos d'UN SEUL oiseau (léger) pour la vue détail
+  const loadBirdPhotos = async (birdNumber) => {
+    try {
+      const response = await fetch(`/api/discoveries/bird/${birdNumber}`, { credentials: 'same-origin' });
+      if (response.ok) {
+        const data = await response.json();
+        setDiscoveries(prev => ({
+          ...prev,
+          [birdNumber]: { photos: data.photos || [] }
+        }));
+      }
+    } catch (error) {
+      console.error('Erreur de chargement de l\'oiseau:', error);
+    }
+  };
+
+  // Charger les photos de l'oiseau sélectionné quand on accède à la vue détail
+  useEffect(() => {
+    if (user && view === 'detail' && selectedBird && !discoveries[selectedBird.number]?.photos?.some(p => p && p.id)) {
+      loadBirdPhotos(selectedBird.number);
+    }
+  }, [view, user, selectedBird]);
+
+  // Chargement complet : photos réelles (utilisé par les vues qui montrent tout le compte)
   const loadFullPhotos = async () => {
     if (photosLoaded || loadingPhotos) return;
     setLoadingPhotos(true);
@@ -669,10 +693,10 @@ const BirdPokedex = () => {
     setLoadingPhotos(false);
   };
 
-  // Charger les photos complètes dès qu'on entre dans une vue qui en a besoin
+  // Charger les photos complètes quand on entre dans une vue qui affiche tout le compte
   useEffect(() => {
-    const photoViews = ['detail', 'gallery', 'stats', 'map', 'capture', 'edit'];
-    if (user && photoViews.includes(view)) {
+    const fullViews = ['gallery', 'stats', 'map', 'capture', 'edit'];
+    if (user && fullViews.includes(view) && !photosLoaded) {
       loadFullPhotos();
     }
   }, [view, user]);
@@ -1207,6 +1231,35 @@ const BirdPokedex = () => {
     downloadStory(templateId, photoData, bird);
   };
 
+  // Aperçu live : régénérer le canvas du story à chaque changement de template
+  useEffect(() => {
+    if (!activeStory) return;
+    let cancelled = false;
+    renderStory(storyTemplate, activeStory.photo, activeStory.bird).then((blob) => {
+      if (cancelled || !blob) return;
+      setStoryPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(blob);
+      });
+    });
+    return () => { cancelled = true; };
+  }, [activeStory, storyTemplate]);
+
+  // Bloquer le scroll de fond quand le modal story est ouvert (mobile)
+  useEffect(() => {
+    if (activeStory) {
+      document.body.style.overflow = 'hidden';
+      document.body.style.touchAction = 'none';
+    } else {
+      document.body.style.overflow = '';
+      document.body.style.touchAction = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+      document.body.style.touchAction = '';
+    };
+  }, [activeStory]);
+
   const handlePhotoUpload = (e) => {
     const file = e.target.files[0];
     if (file) {
@@ -1376,10 +1429,105 @@ const BirdPokedex = () => {
 
   const currentTheme = themes[theme];
 
-  // Garde : pour les vues nécessitant les photos réelles, attendre le chargement
-  // (sauf en cas d'échec réseau : dans ce cas on affiche quand même la vue)
-  const photoViewsNeedingData = ['detail', 'gallery', 'stats', 'map', 'capture', 'edit'];
-  if (user && photoViewsNeedingData.includes(view) && !photosLoaded && !photosError) {
+  // Sélecteur de template + partage de story Instagram
+  const StoryModal = () => {
+    if (!activeStory) return null;
+
+    const close = () => {
+      if (storyPreview) URL.revokeObjectURL(storyPreview);
+      setStoryPreview(null);
+      setActiveStory(null);
+      setStoryBusy(false);
+    };
+
+    return (
+      // z-[9999] : passe au-dessus des panes Leaflet (z-index jusqu'à ~1000)
+      <div className="fixed inset-0 bg-black bg-opacity-90 flex items-center justify-center z-[9999] p-0 sm:p-4">
+        {/* Plein écran sur téléphone, carte centrée sur desktop */}
+        <div className="bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-y-auto overscroll-contain flex flex-col">
+          <div className="bg-gradient-to-r from-purple-600 to-pink-600 text-white p-4 sm:p-6 rounded-none sm:rounded-t-2xl flex items-center justify-between flex-shrink-0">
+            <div>
+              <h3 className="font-bold text-lg">📱 Story Instagram</h3>
+              <p className="text-sm text-white/80">{activeStory.bird.nom_francais}</p>
+            </div>
+            <button onClick={close} className="text-white/80 hover:text-white text-xl px-2">✕</button>
+          </div>
+          <div className="p-4 sm:p-6 space-y-4">
+            {/* Aperçu du design généré (canvas réel du template sélectionné) */}
+            <div className="mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg relative bg-gray-100 dark:bg-slate-700">
+              {storyPreview ? (
+                <img
+                  src={storyPreview}
+                  alt="Aperçu du design"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <div className="text-2xl animate-pulse">⏳</div>
+                </div>
+              )}
+            </div>
+
+            {/* Choix du template */}
+            <div>
+              <p className="font-bold text-sm mb-2 text-gray-700 dark:text-white">Choisissez un design</p>
+              <div className="grid grid-cols-2 gap-2">
+                {storyTemplates.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setStoryTemplate(t.id)}
+                    className={`px-3 py-2 rounded-lg font-bold text-sm transition border-2 ${
+                      storyTemplate === t.id
+                        ? 'border-purple-500 bg-purple-50 dark:bg-purple-900 text-purple-700 dark:text-white'
+                        : 'border-gray-200 dark:border-slate-600 text-gray-600 dark:text-gray-300 hover:border-purple-300'
+                    }`}
+                  >
+                    {t.emoji} {t.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="space-y-2">
+              <button
+                onClick={async () => {
+                  setStoryBusy(true);
+                  await shareStory(storyTemplate, activeStory.photo, activeStory.bird);
+                  setStoryBusy(false);
+                }}
+                disabled={storyBusy}
+                className="w-full bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-600 hover:to-rose-600 text-white font-bold py-3 rounded-xl transition disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {storyBusy ? '⏳ Génération...' : '📤 Partager sur Instagram'}
+              </button>
+              <button
+                onClick={async () => {
+                  setStoryBusy(true);
+                  await downloadStory(storyTemplate, activeStory.photo, activeStory.bird);
+                  setStoryBusy(false);
+                }}
+                disabled={storyBusy}
+                className="w-full bg-gray-200 dark:bg-slate-600 text-gray-700 dark:text-white font-bold py-3 rounded-xl hover:bg-gray-300 dark:hover:bg-slate-500 transition disabled:opacity-50"
+              >
+                ⬇️ Télécharger l'image
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-500 dark:text-gray-400 text-center">
+              Le partage ouvre le panneau natif de votre téléphone, où vous pourrez choisir « Story Instagram ». Si le partage n'est pas disponible, l'image est téléchargée.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Garde : seulement pour les vues qui affichent tout le compte (gallery/stats/map/capture/edit),
+  // et uniquement pendant le chargement effectif (loadingPhotos). La vue détail charge par oiseau
+  // (loadBirdPhotos) et n'est donc pas bloquée ici.
+  const fullPhotoViews = ['gallery', 'stats', 'map', 'capture', 'edit'];
+  if (user && fullPhotoViews.includes(view) && !photosLoaded && !photosError && loadingPhotos) {
     return (
       <div className={`min-h-screen ${currentTheme.bg} p-4 flex items-center justify-center`}>
         <div className="text-center">
@@ -3821,88 +3969,6 @@ const BirdPokedex = () => {
       </div>
     );
   }
-
-  // Sélecteur de template + partage de story Instagram
-  const StoryModal = () => {
-    if (!activeStory) return null;
-
-    const close = () => { setActiveStory(null); setStoryBusy(false); };
-
-    return (
-      <div className="fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center z-[60] p-3 sm:p-4">
-        <div className="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto">
-          <div className="bg-gradient-to-r from-purple-600 to-pink-600 text-white p-4 flex items-center justify-between rounded-t-2xl">
-            <div>
-              <h3 className="font-bold text-lg">📱 Story Instagram</h3>
-              <p className="text-sm text-white/80">{activeStory.bird.nom_francais}</p>
-            </div>
-            <button onClick={close} className="text-white hover:text-purple-200 text-2xl">✕</button>
-          </div>
-
-          <div className="p-4 space-y-4">
-            {/* Aperçu du template sélectionné */}
-            <div className="mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg">
-              <img
-                src={activeStory.photo.photo || activeStory.photo.thumbnail}
-                alt="Aperçu story"
-                className="w-full h-full object-cover"
-              />
-            </div>
-
-            {/* Choix du template */}
-            <div>
-              <p className="font-bold text-sm mb-2 text-gray-700 dark:text-white">Choisissez un design</p>
-              <div className="grid grid-cols-2 gap-2">
-                {storyTemplates.map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => setStoryTemplate(t.id)}
-                    className={`px-3 py-2 rounded-lg font-bold text-sm transition border-2 ${
-                      storyTemplate === t.id
-                        ? 'border-purple-500 bg-purple-50 dark:bg-purple-900 text-purple-700 dark:text-white'
-                        : 'border-gray-200 dark:border-slate-600 text-gray-600 dark:text-gray-300 hover:border-purple-300'
-                    }`}
-                  >
-                    {t.emoji} {t.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="space-y-2">
-              <button
-                onClick={async () => {
-                  setStoryBusy(true);
-                  await shareStory(storyTemplate, activeStory.photo, activeStory.bird);
-                  setStoryBusy(false);
-                }}
-                disabled={storyBusy}
-                className="w-full bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-600 hover:to-rose-600 text-white font-bold py-3 rounded-xl transition disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {storyBusy ? '⏳ Génération...' : '📤 Partager sur Instagram'}
-              </button>
-              <button
-                onClick={async () => {
-                  setStoryBusy(true);
-                  await downloadStory(storyTemplate, activeStory.photo, activeStory.bird);
-                  setStoryBusy(false);
-                }}
-                disabled={storyBusy}
-                className="w-full bg-gray-200 dark:bg-slate-600 text-gray-700 dark:text-white font-bold py-3 rounded-xl hover:bg-gray-300 dark:hover:bg-slate-500 transition disabled:opacity-50"
-              >
-                ⬇️ Télécharger l'image
-              </button>
-            </div>
-
-            <p className="text-xs text-gray-500 dark:text-gray-400 text-center">
-              Le partage ouvre le panneau natif de votre téléphone, où vous pourrez choisir « Story Instagram ». Si le partage n'est pas disponible, l'image est téléchargée.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  };
 
   // Panneau de debug pour admin (visible partout)
   const DebugPanel = () => {
