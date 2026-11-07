@@ -406,6 +406,13 @@ const BirdPokedex = () => {
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [editPhotoIndex, setEditPhotoIndex] = useState(null); // Index de la photo en cours d'édition
   const [theme, setTheme] = useState('dark');
+
+  // Synchroniser la classe 'dark' de Tailwind (darkMode: 'class') avec le thème de l'app.
+  // Sans ça, les classes dark: suivent le mode sombre du SYSTÈME (media query) et
+  // cassent la lisibilité dans les thèmes clairs (ex: pokemon = texte sombre sur fond sombre).
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
   const [showPassword, setShowPassword] = useState(false); // Pour afficher/masquer le mot de passe
   const [shareToken, setShareToken] = useState(null); // Token de partage
   const [showMap, setShowMap] = useState(true); // Afficher la carte sur le profil public
@@ -436,6 +443,7 @@ const BirdPokedex = () => {
   const [visitCount, setVisitCount] = useState(0); // Visites du profil public
   const [profileListed, setProfileListed] = useState(true); // Visible dans l'annuaire
   const [showProfilePhotoPicker, setShowProfilePhotoPicker] = useState(false); // Sélecteur photo de profil
+  const [pickerPhotos, setPickerPhotos] = useState(null); // Miniatures réelles pour le sélecteur
   const [adminViewedPhotos, setAdminViewedPhotos] = useState(null); // Photos d'un compte (admin)
   const [activeStory, setActiveStory] = useState(null); // { photo, bird } pour le générateur de story
   const [storyTemplate, setStoryTemplate] = useState('classic'); // Template de story sélectionné
@@ -951,6 +959,20 @@ const BirdPokedex = () => {
   };
 
   // Sélectionner une photo de profil parmi ses photos
+  // Charger les miniatures réelles pour le sélecteur de photo de profil
+  const loadPickerPhotos = async () => {
+    if (pickerPhotos) return; // Déjà chargées
+    try {
+      const response = await fetch('/api/photos/thumbnails', { credentials: 'same-origin' });
+      if (response.ok) {
+        const data = await response.json();
+        setPickerPhotos(data.photos || []);
+      }
+    } catch (error) {
+      console.error('Erreur chargement miniatures:', error);
+    }
+  };
+
   const selectProfilePhoto = async (photo) => {
     try {
       const response = await fetch('/api/profile/photo', {
@@ -3832,7 +3854,11 @@ const BirdPokedex = () => {
                     <input type="file" accept="image/*" className="hidden" onChange={uploadProfilePhoto} />
                   </label>
                   <button
-                    onClick={() => setShowProfilePhotoPicker(!showProfilePhotoPicker)}
+                    onClick={() => {
+                      const next = !showProfilePhotoPicker;
+                      setShowProfilePhotoPicker(next);
+                      if (next) loadPickerPhotos();
+                    }}
                     className="bg-purple-600 hover:bg-purple-700 text-white font-bold text-sm px-4 py-2 rounded-lg transition"
                   >
                     {profilePhoto ? '📷 Changer (mes photos)' : '📷 Choisir parmi mes photos'}
@@ -3850,36 +3876,29 @@ const BirdPokedex = () => {
 
               {showProfilePhotoPicker && (
                 <div className="bg-white dark:bg-slate-700 rounded-lg border-2 border-purple-200 dark:border-purple-700 p-3 max-h-64 overflow-y-auto">
-                  {(() => {
-                    const allPhotos = [];
-                    Object.entries(discoveries).forEach(([birdNum, bd]) => {
-                      (bd.photos || []).forEach((ph) => {
-                        allPhotos.push({ ...ph, birdNumber: birdNum });
-                      });
-                    });
-
-                    if (allPhotos.length === 0) {
-                      return <p className="text-sm text-gray-500 text-center py-6">Ajoutez d'abord des photos à vos découvertes.</p>;
-                    }
-
-                    return (
-                      <div className="grid grid-cols-3 gap-2">
-                        {allPhotos.map((photo, idx) => (
-                          <button
-                            key={idx}
-                            onClick={() => selectProfilePhoto(photo)}
-                            className="relative rounded-lg overflow-hidden aspect-square group"
-                            title="Choisir comme photo de profil"
-                          >
-                            <LazyImage src={photo.thumbnail || photo.photo} alt="Option photo de profil" className="w-full h-full" />
-                            <div className="absolute inset-0 bg-black opacity-0 group-hover:opacity-40 transition flex items-center justify-center text-white font-bold text-xs">
-                              Choisir
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    );
-                  })()}
+                  {pickerPhotos === null ? (
+                    <div className="flex items-center justify-center py-8">
+                      <div className="text-2xl animate-pulse">⏳</div>
+                    </div>
+                  ) : pickerPhotos.length === 0 ? (
+                    <p className="text-sm text-gray-500 text-center py-6">Ajoutez d'abord des photos à vos découvertes.</p>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2">
+                      {pickerPhotos.map((photo) => (
+                        <button
+                          key={photo.id}
+                          onClick={() => selectProfilePhoto(photo)}
+                          className="relative rounded-lg overflow-hidden aspect-square group"
+                          title="Choisir comme photo de profil"
+                        >
+                          <LazyImage src={photo.thumbnail} alt="Option photo de profil" className="w-full h-full" />
+                          <div className="absolute inset-0 bg-black opacity-0 group-hover:opacity-40 transition flex items-center justify-center text-white font-bold text-xs">
+                            Choisir
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

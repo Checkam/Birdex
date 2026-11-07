@@ -1193,6 +1193,30 @@ def get_shared_profile(token):
 # PHOTO DE PROFIL + VISITES + ACTIVITÉ
 # ============================================================================
 
+@app.route('/api/photos/thumbnails', methods=['GET'])
+def get_photos_thumbnails():
+    """Miniatures de toutes les photos de l'utilisateur (sélecteur photo de profil)"""
+    if 'user_id' not in session:
+        return jsonify({"error": "Non authentifié"}), 401
+
+    conn = get_db()
+    c = conn.cursor()
+    photos = c.execute("""
+        SELECT p.id, p.bird_number, p.photo_thumbnail
+        FROM photos p
+        WHERE p.user_id = ?
+        ORDER BY p.created_at DESC
+    """, (session['user_id'],)).fetchall()
+    conn.close()
+
+    return jsonify({
+        "photos": [{
+            "id": row['id'],
+            "bird_number": row['bird_number'],
+            "thumbnail": row['photo_thumbnail']
+        } for row in photos]
+    })
+
 @app.route('/api/profile/photo', methods=['POST'])
 def set_profile_photo():
     """Permet à l'utilisateur de choisir une de ses photos comme photo de profil"""
