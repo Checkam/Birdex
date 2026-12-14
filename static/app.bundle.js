@@ -512,6 +512,7 @@ const BirdPokedex = () => {
   const [storyTemplate, setStoryTemplate] = useState('classic'); // Template de story sélectionné
   const [storyBusy, setStoryBusy] = useState(false); // Génération en cours
   const [storyHint, setStoryHint] = useState(null); // Instructions après repli téléchargement
+  const storyReadyRef = useRef(null); // { tid, photo, blob } : image déjà rendue par l'aperçu
   const [storyPreview, setStoryPreview] = useState(null); // Aperçu du canvas généré (blob URL)
   const [customTemplates, setCustomTemplates] = useState([]); // Templates de story personnalisés
   const [storyEditor, setStoryEditor] = useState(null); // Config en cours d'édition (template personnalisé)
@@ -1497,56 +1498,70 @@ const BirdPokedex = () => {
     img.src = photoData.photo || photoData.thumbnail;
   });
 
-  // Télécharger la story
-  const downloadStory = async (templateId, photoData, bird) => {
-    const blob = await renderStory(templateId, photoData, bird);
+  // Enregistrer un blob comme fichier
+  const saveBlob = (blob, fileName) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.download = `birdex-story-${bird.number}.jpg`;
+    link.download = fileName;
     link.href = url;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  // Partager directement (ouvre le panneau de partage natif -> Instagram)
+  // Image de la story : réutilise celle de l'aperçu si elle correspond, sinon la génère
+  const getStoryBlob = (templateId, photoData, bird) => {
+    const ready = storyReadyRef.current;
+    if (ready && ready.tid === templateId && ready.photo === photoData) return ready.blob;
+    return null;
+  };
+
+  // Télécharger la story
+  const downloadStory = async (templateId, photoData, bird) => {
+    const blob = getStoryBlob(templateId, photoData, bird) || (await renderStory(templateId, photoData, bird));
+    saveBlob(blob, `birdex-story-${bird.number}.jpg`);
+  };
+
+  // Partager : ouvre le panneau de partage natif (Instagram, WhatsApp, Messages...).
+  // IMPORTANT : navigator.share() doit être appelé tout de suite après le tap. Si on
+  // génère l'image avant (await), iOS/Android considèrent que le geste utilisateur est
+  // expiré et refusent (NotAllowedError). On utilise donc l'image déjà rendue par l'aperçu.
   const shareStory = async (templateId, photoData, bird) => {
-    const blob = await renderStory(templateId, photoData, bird);
-    const file = new File([blob], `birdex-story-${bird.number}.jpg`, {
+    setStoryHint(null);
+    const fileName = `birdex-story-${bird.number}.jpg`;
+    let blob = getStoryBlob(templateId, photoData, bird);
+    const fallback = async hint => {
+      if (!blob) blob = await renderStory(templateId, photoData, bird);
+      saveBlob(blob, fileName);
+      setStoryHint(hint);
+    };
+    if (!window.isSecureContext || !navigator.share) {
+      await fallback(window.isSecureContext ? "Ce navigateur ne propose pas le partage natif : l'image a été téléchargée, partagez-la depuis votre galerie." : "Le partage natif nécessite HTTPS (indisponible en HTTP sur le réseau local) : l'image a été téléchargée à la place.");
+      return;
+    }
+    if (!blob) blob = await renderStory(templateId, photoData, bird); // aperçu pas encore prêt (rare)
+    const file = new File([blob], fileName, {
       type: 'image/jpeg'
     });
-    const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
-
-    // 1) Web Share API — FICHIERS SEULS : sans title/text, toutes les apps
-    //    acceptant des images (dont Instagram) apparaissent dans la feuille de partage
-    if (navigator.canShare && navigator.canShare({
+    if (!(navigator.canShare && navigator.canShare({
       files: [file]
-    })) {
-      try {
-        await navigator.share({
-          files: [file]
-        });
+    }))) {
+      await fallback("Ce navigateur ne sait pas partager d'images : l'image a été téléchargée, partagez-la depuis votre galerie.");
+      return;
+    }
+    try {
+      // Fichier seul (sans title/text) : toutes les apps acceptant une image apparaissent
+      await navigator.share({
+        files: [file]
+      });
+    } catch (err) {
+      if (err.name === 'AbortError') return; // Partage annulé
+      if (err.name === 'NotAllowedError') {
+        setStoryHint("Le téléphone a bloqué le partage : touchez à nouveau « Partager ».");
         return;
-      } catch (err) {
-        if (err.name === 'AbortError') return; // Annulé par l'utilisateur
-        console.error('Erreur partage fichiers:', err);
       }
+      console.error('Erreur partage:', err);
+      await fallback("Le partage a échoué : l'image a été téléchargée, partagez-la depuis votre galerie.");
     }
-
-    // 2) Repli : enregistrer l'image puis ouvrir directement la caméra Story d'Instagram
-    await downloadStory(templateId, photoData, bird);
-    if (isMobile) {
-      // Deep link : ouvre l'app Instagram sur la caméra Story
-      window.location.href = 'instagram://story-camera';
-      // Si l'app n'est pas installée, redirection vers le site après 1,5 s
-      setTimeout(() => {
-        if (document.visibilityState === 'visible') {
-          window.open('https://www.instagram.com/', '_blank');
-        }
-      }, 1500);
-    }
-
-    // 3) Instructions affichées dans le modal
-    setStoryHint(isMobile ? "Image enregistrée dans votre galerie 📥 Instagram s'ouvre sur la caméra Story → touchez la vignette galerie et sélectionnez l'image." : "Image téléchargée 📥 Ouvrez Instagram, créez une story et importez l'image depuis vos fichiers.");
   };
 
   // Aperçu live : régénérer le canvas à chaque changement de template ou d'édition
@@ -1555,8 +1570,14 @@ const BirdPokedex = () => {
     let cancelled = false;
     const cfgOverride = storyEditor ? storyEditor.config : undefined;
     const tid = storyEditor ? 'editor' : storyTemplate;
+    storyReadyRef.current = null;
     renderStory(tid, activeStory.photo, activeStory.bird, cfgOverride).then(blob => {
       if (cancelled || !blob) return;
+      if (!storyEditor) storyReadyRef.current = {
+        tid,
+        photo: activeStory.photo,
+        blob
+      };
       setStoryPreview(prev => {
         if (prev) URL.revokeObjectURL(prev);
         return URL.createObjectURL(blob);
@@ -1987,7 +2008,7 @@ const BirdPokedex = () => {
         },
         disabled: storyBusy,
         className: "w-full bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-600 hover:to-rose-600 text-white font-bold py-3 rounded-xl transition disabled:opacity-50 flex items-center justify-center gap-2"
-      }, storyBusy ? '⏳ Génération...' : '📤 Partager sur Instagram'), /*#__PURE__*/React.createElement("button", {
+      }, storyBusy ? '⏳ Génération...' : '📤 Partager'), /*#__PURE__*/React.createElement("button", {
         onClick: async () => {
           setStoryBusy(true);
           await downloadStory(storyTemplate, activeStory.photo, activeStory.bird);
@@ -2001,7 +2022,7 @@ const BirdPokedex = () => {
         className: "text-xs text-yellow-800 dark:text-yellow-200 text-center font-medium"
       }, "\uD83D\uDCA1 ", storyHint)) : /*#__PURE__*/React.createElement("p", {
         className: "text-xs text-gray-500 dark:text-gray-400 text-center"
-      }, "Le partage ouvre le panneau natif de votre t\xE9l\xE9phone, o\xF9 vous pourrez choisir \xAB Story Instagram \xBB. Si le partage n'est pas disponible, l'image est t\xE9l\xE9charg\xE9e."))))
+      }, "\xAB Partager \xBB ouvre le panneau de partage du t\xE9l\xE9phone : choisissez Instagram (story ou message), WhatsApp, Messages\u2026 Sinon, l'image est t\xE9l\xE9charg\xE9e."))))
     );
   };
   // Garde : seulement pour les vues qui affichent tout le compte (gallery/stats/map/capture/edit),
