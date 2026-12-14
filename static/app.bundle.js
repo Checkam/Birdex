@@ -19,6 +19,76 @@ const MapIcon = props => /*#__PURE__*/React.createElement("span", props, "\uD83D
 const User = props => /*#__PURE__*/React.createElement("span", props, "\uD83D\uDC64");
 const LogOut = props => /*#__PURE__*/React.createElement("span", props, "\uD83D\uDEAA");
 
+// ---------------------------------------------------------------------------
+// Notifications & confirmations in-app (remplacent alert/confirm natifs).
+// Hôte monté dans sa propre racine React : showToast/appConfirm sont donc
+// utilisables depuis n'importe quel composant (MapPicker inclus).
+// ---------------------------------------------------------------------------
+let uiHostApi = null;
+const showToast = (message, type = 'info') => {
+  if (uiHostApi) uiHostApi.toast(message, type);else console.log(`[${type}] ${message}`);
+};
+const appConfirm = message => {
+  if (uiHostApi) return uiHostApi.confirm(message);
+  return Promise.resolve(window.confirm(message));
+};
+const UIHost = () => {
+  const [toast, setToast] = useState(null); // { message, type }
+  const [confirmState, setConfirmState] = useState(null); // { message, resolve }
+  const timerRef = useRef(null);
+  useEffect(() => {
+    uiHostApi = {
+      toast: (message, type) => {
+        clearTimeout(timerRef.current);
+        setToast({
+          message,
+          type
+        });
+        timerRef.current = setTimeout(() => setToast(null), 3500);
+      },
+      confirm: message => new Promise(resolve => setConfirmState({
+        message,
+        resolve
+      }))
+    };
+    return () => {
+      uiHostApi = null;
+      clearTimeout(timerRef.current);
+    };
+  }, []);
+  const closeConfirm = value => {
+    confirmState?.resolve(value);
+    setConfirmState(null);
+  };
+  const colors = {
+    success: 'bg-green-500',
+    error: 'bg-red-500',
+    info: 'bg-blue-500'
+  };
+  return /*#__PURE__*/React.createElement(React.Fragment, null, toast && /*#__PURE__*/React.createElement("div", {
+    onClick: () => setToast(null),
+    className: `fixed bottom-4 left-1/2 -translate-x-1/2 z-[10000] px-5 py-3 rounded-lg shadow-lg text-white font-bold max-w-[90vw] text-center whitespace-pre-line ${colors[toast.type] || colors.info}`
+  }, toast.message), confirmState && /*#__PURE__*/React.createElement("div", {
+    className: "fixed inset-0 z-[10000] flex items-center justify-center bg-black/70 p-4"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "bg-white rounded-xl p-5 max-w-sm w-full border border-gray-300"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "text-center mb-4"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "text-4xl mb-3"
+  }, "\u26A0\uFE0F"), /*#__PURE__*/React.createElement("p", {
+    className: "font-bold text-gray-800 whitespace-pre-line"
+  }, confirmState.message)), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-3"
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => closeConfirm(false),
+    className: "flex-1 py-2.5 rounded-lg bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold transition"
+  }, "Annuler"), /*#__PURE__*/React.createElement("button", {
+    onClick: () => closeConfirm(true),
+    className: "flex-1 py-2.5 rounded-lg bg-red-500 hover:bg-red-600 text-white font-bold transition"
+  }, "Confirmer")))));
+};
+
 // Composant d'image optimisée avec lazy loading
 const LazyImage = memo(({
   src,
@@ -242,7 +312,7 @@ const MapPicker = ({
       setSearchResults(data);
     } catch (error) {
       console.error('Erreur de recherche:', error);
-      alert('Erreur lors de la recherche de lieu');
+      showToast('Erreur lors de la recherche de lieu', 'error');
     } finally {
       setIsSearching(false);
     }
@@ -448,7 +518,6 @@ const BirdPokedex = () => {
   const [photosLoaded, setPhotosLoaded] = useState(false); // Photos complètes chargées ?
   const [loadingPhotos, setLoadingPhotos] = useState(false); // Chargement des photos en cours
   const [photosError, setPhotosError] = useState(false); // Échec du chargement des photos
-
   // Vérifier la session utilisateur au chargement
   useEffect(() => {
     checkUserSession();
@@ -870,14 +939,14 @@ const BirdPokedex = () => {
           };
         });
         addDebugLog(`❌ ERREUR: ${errorData.error}`, 'error');
-        alert(`❌ Erreur ${response.status}: ${errorData.error}`);
+        showToast(`❌ Erreur ${response.status}: ${errorData.error}`, 'error');
         return;
       }
       addDebugLog('✅ Sauvegarde réussie');
     } catch (error) {
       addDebugLog(`❌ ${error.name}: ${error.message}`, 'error');
       addDebugLog(`Stack: ${error.stack}`, 'error');
-      alert(`❌ ${error.name}: ${error.message}`);
+      showToast(`❌ ${error.name}: ${error.message}`, 'error');
     }
   };
   const reverseGeocode = async (lat, lng) => {
@@ -1020,19 +1089,19 @@ const BirdPokedex = () => {
       if (response.ok) {
         setProfilePhoto(data.profile_photo);
         setShowProfilePhotoPicker(false);
-        alert('✅ Photo de profil mise à jour !');
+        showToast('✅ Photo de profil mise à jour !', 'success');
       } else {
-        alert('❌ ' + (data.error || 'Erreur'));
+        showToast('❌ ' + (data.error || 'Erreur'), 'error');
       }
     } catch (error) {
       console.error('Erreur:', error);
-      alert('❌ Erreur lors de la mise à jour de la photo de profil');
+      showToast('❌ Erreur lors de la mise à jour de la photo de profil', 'error');
     }
   };
 
   // Retirer la photo de profil
   const clearProfilePhoto = async () => {
-    if (!confirm('Retirer votre photo de profil ?')) return;
+    if (!(await appConfirm('Retirer votre photo de profil ?'))) return;
     try {
       const response = await fetch('/api/profile/photo', {
         method: 'DELETE',
@@ -1040,7 +1109,7 @@ const BirdPokedex = () => {
       });
       if (response.ok) {
         setProfilePhoto(null);
-        alert('Photo de profil retirée.');
+        showToast('Photo de profil retirée.', 'info');
       }
     } catch (error) {
       console.error('Erreur:', error);
@@ -1072,7 +1141,7 @@ const BirdPokedex = () => {
     const file = e.target.files[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      alert('❌ Veuillez choisir une image');
+      showToast('❌ Veuillez choisir une image', 'info');
       e.target.value = '';
       return;
     }
@@ -1095,13 +1164,13 @@ const BirdPokedex = () => {
         if (response.ok) {
           setProfilePhoto(data.profile_photo);
           setShowProfilePhotoPicker(false);
-          alert('✅ Photo de profil mise à jour !');
+          showToast('✅ Photo de profil mise à jour !', 'success');
         } else {
-          alert('❌ ' + (data.error || 'Erreur'));
+          showToast('❌ ' + (data.error || 'Erreur'), 'error');
         }
       } catch (error) {
         console.error('Erreur:', error);
-        alert('❌ Erreur lors de l\'envoi de la photo de profil');
+        showToast('❌ Erreur lors de l\'envoi de la photo de profil', 'error');
       }
       e.target.value = '';
     };
@@ -1614,9 +1683,9 @@ const BirdPokedex = () => {
     setEditPhotoIndex(null);
     setView('detail');
   };
-  const handleDeletePhoto = () => {
+  const handleDeletePhoto = async () => {
     if (!selectedBird || editPhotoIndex === null) return;
-    if (!confirm('Êtes-vous sûr de vouloir supprimer cette observation ?')) return;
+    if (!(await appConfirm('Êtes-vous sûr de vouloir supprimer cette observation ?'))) return;
     const updatedPhotos = discoveries[selectedBird.number].photos.filter((_, idx) => idx !== editPhotoIndex);
     const newDiscoveries = {
       ...discoveries,
@@ -1658,6 +1727,7 @@ const BirdPokedex = () => {
   const currentTheme = themes[theme];
 
   // Sélecteur de template + partage de story Instagram
+
   const StoryModal = () => {
     if (!activeStory) return null;
     const close = () => {
@@ -3223,7 +3293,7 @@ const BirdPokedex = () => {
   // Vue Partage
   if (view === 'share') {
     const regenerateToken = async () => {
-      if (!confirm('Voulez-vous vraiment régénérer votre lien de partage ? L\'ancien lien ne fonctionnera plus.')) return;
+      if (!(await appConfirm('Voulez-vous vraiment régénérer votre lien de partage ? L\'ancien lien ne fonctionnera plus.'))) return;
       try {
         const response = await fetch('/api/share/regenerate', {
           method: 'POST',
@@ -3238,7 +3308,7 @@ const BirdPokedex = () => {
     const copyToClipboard = () => {
       const shareUrl = `${window.location.origin}/share/${shareToken}`;
       navigator.clipboard.writeText(shareUrl).then(() => {
-        alert('Lien copié dans le presse-papier !');
+        showToast('Lien copié dans le presse-papier !', 'info');
       });
     };
     const shareUrl = shareToken ? `${window.location.origin}/share/${shareToken}` : '';
@@ -3485,14 +3555,14 @@ const BirdPokedex = () => {
           });
           const data = await response.json();
           if (response.ok) {
-            alert('✅ ' + data.message);
+            showToast('✅ ' + data.message, 'error');
             e.target.reset();
           } else {
-            alert('❌ ' + data.error);
+            showToast('❌ ' + data.error, 'error');
           }
         } catch (error) {
           console.error('Erreur:', error);
-          alert('❌ Erreur lors de l\'envoi du message');
+          showToast('❌ Erreur lors de l\'envoi du message', 'error');
         }
       },
       className: "space-y-3"
@@ -3533,11 +3603,11 @@ const BirdPokedex = () => {
         const newPassword = formData.get('new_password');
         const confirmPassword = formData.get('confirm_password');
         if (newPassword !== confirmPassword) {
-          alert('Les nouveaux mots de passe ne correspondent pas');
+          showToast('Les nouveaux mots de passe ne correspondent pas', 'info');
           return;
         }
         if (newPassword.length < 6) {
-          alert('Le mot de passe doit contenir au moins 6 caractères');
+          showToast('Le mot de passe doit contenir au moins 6 caractères', 'info');
           return;
         }
         try {
@@ -3554,14 +3624,14 @@ const BirdPokedex = () => {
           });
           const data = await response.json();
           if (response.ok) {
-            alert('✅ Mot de passe changé avec succès !');
+            showToast('✅ Mot de passe changé avec succès !', 'info');
             e.target.reset();
           } else {
-            alert('❌ ' + data.error);
+            showToast('❌ ' + data.error, 'error');
           }
         } catch (error) {
           console.error('Erreur:', error);
-          alert('❌ Erreur lors du changement de mot de passe');
+          showToast('❌ Erreur lors du changement de mot de passe', 'error');
         }
       },
       className: "space-y-3"
@@ -3606,7 +3676,7 @@ const BirdPokedex = () => {
           alert(JSON.stringify(data, null, 2));
         } catch (error) {
           console.error('Erreur debug:', error);
-          alert('Erreur: ' + error.message);
+          showToast('Erreur: ' + error.message, 'error');
         }
       },
       className: "w-full bg-yellow-500 hover:bg-yellow-600 text-white font-bold py-2 px-4 rounded"
@@ -3699,7 +3769,7 @@ const BirdPokedex = () => {
       className: "px-4 py-3"
     }, /*#__PURE__*/React.createElement("button", {
       onClick: async () => {
-        if (!confirm(`⚠️ Réinitialiser le mot de passe de "${u.username}" ?\n\nUn nouveau mot de passe temporaire sera généré.`)) {
+        if (!(await appConfirm(`⚠️ Réinitialiser le mot de passe de "${u.username}" ?\n\nUn nouveau mot de passe temporaire sera généré.`))) {
           return;
         }
         try {
@@ -3709,13 +3779,13 @@ const BirdPokedex = () => {
           });
           const data = await response.json();
           if (response.ok) {
-            alert(`✅ Mot de passe réinitialisé pour ${data.username}\n\n🔑 Mot de passe temporaire:\n${data.temporary_password}\n\n⚠️ Communiquez ce mot de passe à l'utilisateur de manière sécurisée.`);
+            showToast(`✅ Mot de passe réinitialisé pour ${data.username}\n\n🔑 Mot de passe temporaire:\n${data.temporary_password}\n\n⚠️ Communiquez ce mot de passe à l'utilisateur de manière sécurisée.`, 'info');
           } else {
-            alert('❌ Erreur: ' + data.error);
+            showToast('❌ Erreur: ' + data.error, 'error');
           }
         } catch (error) {
           console.error('Erreur:', error);
-          alert('❌ Erreur lors de la réinitialisation du mot de passe');
+          showToast('❌ Erreur lors de la réinitialisation du mot de passe', 'error');
         }
       },
       className: "bg-orange-500 hover:bg-orange-600 text-white text-xs px-3 py-1 rounded transition",
@@ -3730,7 +3800,7 @@ const BirdPokedex = () => {
           if (response.ok) {
             setAdminViewedPhotos(data);
           } else {
-            alert('❌ ' + data.error);
+            showToast('❌ ' + data.error, 'error');
           }
         } catch (error) {
           console.error('Erreur:', error);
@@ -3740,10 +3810,10 @@ const BirdPokedex = () => {
       title: "Voir les photos du compte"
     }, "\uD83D\uDCF7 Photos"), /*#__PURE__*/React.createElement("button", {
       onClick: async () => {
-        if (!confirm(`⚠️ SUPPRIMER DÉFINITIVEMENT le compte "${u.username}" ?\n\nToutes ses photos, découvertes et données seront irrémédiablement perdues. Cette action est irréversible !`)) {
+        if (!(await appConfirm(`⚠️ SUPPRIMER DÉFINITIVEMENT le compte "${u.username}" ?\n\nToutes ses photos, découvertes et données seront irrémédiablement perdues. Cette action est irréversible !`))) {
           return;
         }
-        if (!confirm(`Confirmer la suppression définitive du compte "${u.username}" ?`)) {
+        if (!(await appConfirm(`Confirmer la suppression définitive du compte "${u.username}" ?`))) {
           return;
         }
         try {
@@ -3753,14 +3823,14 @@ const BirdPokedex = () => {
           });
           const data = await response.json();
           if (response.ok) {
-            alert('✅ ' + data.message);
+            showToast('✅ ' + data.message, 'error');
             loadAdminStats(); // Recharger la liste
           } else {
-            alert('❌ ' + data.error);
+            showToast('❌ ' + data.error, 'error');
           }
         } catch (error) {
           console.error('Erreur:', error);
-          alert('❌ Erreur lors de la suppression');
+          showToast('❌ Erreur lors de la suppression', 'error');
         }
       },
       className: "bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1 rounded transition mt-1 w-full",
@@ -3798,7 +3868,7 @@ const BirdPokedex = () => {
       title: "Marquer comme lu"
     }, "\u2713"), /*#__PURE__*/React.createElement("button", {
       onClick: async () => {
-        if (!confirm('Supprimer ce message ?')) return;
+        if (!(await appConfirm('Supprimer ce message ?'))) return;
         try {
           await fetch(`/api/messages/delete/${msg.id}`, {
             method: 'DELETE',
@@ -3882,5 +3952,5 @@ const BirdPokedex = () => {
 // Mount the app into the #root element
 const root = document.getElementById('root');
 if (root) {
-  ReactDOM.createRoot(root).render(/*#__PURE__*/React.createElement(BirdPokedex, null));
+  ReactDOM.createRoot(root).render(/*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(BirdPokedex, null), /*#__PURE__*/React.createElement(UIHost, null)));
 }

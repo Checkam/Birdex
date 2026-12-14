@@ -1,4 +1,4 @@
-const CACHE_NAME = 'birdex-v2.3';
+const CACHE_NAME = 'birdex-v2.4';
 const RUNTIME_CACHE = 'birdex-runtime-v2.2';
 
 // Ressources à mettre en cache lors de l'installation
