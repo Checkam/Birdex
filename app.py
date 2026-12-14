@@ -173,18 +173,27 @@ def init_db():
     c.execute('CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_messages_read ON messages(is_read)')
 
-    # Créer le compte admin par défaut s'il n'existe pas
+    # Créer le compte admin s'il n'existe pas.
+    # Le mot de passe n'est JAMAIS dans le code : variable d'environnement
+    # BIRDEX_ADMIN_PASSWORD, sinon mot de passe aléatoire affiché une seule fois.
     admin_username = 'admin'
-    admin_password = 'policebox2025#'
     admin_exists = c.execute("SELECT id FROM users WHERE username = ?", (admin_username,)).fetchone()
 
     if not admin_exists:
+        admin_password = os.environ.get('BIRDEX_ADMIN_PASSWORD')
+        generated = not admin_password
+        if generated:
+            admin_password = secrets.token_urlsafe(12)
         admin_password_hash = hashlib.sha256(admin_password.encode()).hexdigest()
         c.execute("""
             INSERT INTO users (username, password_hash, is_admin)
             VALUES (?, ?, 1)
         """, (admin_username, admin_password_hash))
-        print(f"✓ Compte admin créé : {admin_username}")
+        if generated:
+            print(f"✓ Compte admin créé : {admin_username} / mot de passe généré : {admin_password}")
+            print("  (définissez BIRDEX_ADMIN_PASSWORD pour choisir le mot de passe)")
+        else:
+            print(f"✓ Compte admin créé : {admin_username} (mot de passe depuis BIRDEX_ADMIN_PASSWORD)")
     else:
         print(f"✓ Compte admin existe déjà : {admin_username}")
 
