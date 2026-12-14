@@ -1756,7 +1756,7 @@ const BirdPokedex = () => {
       return /*#__PURE__*/React.createElement("div", {
         className: "fixed inset-0 bg-black bg-opacity-90 flex items-center justify-center z-[9999] p-0 sm:p-4"
       }, /*#__PURE__*/React.createElement("div", {
-        className: "bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-y-auto overscroll-contain flex flex-col"
+        className: "bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-hidden flex flex-col"
       }, /*#__PURE__*/React.createElement("div", {
         className: "bg-gradient-to-r from-indigo-600 to-purple-600 text-white p-4 sm:p-6 rounded-none sm:rounded-t-2xl flex items-center justify-between flex-shrink-0"
       }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h3", {
@@ -1768,7 +1768,7 @@ const BirdPokedex = () => {
         className: "text-white/80 hover:text-white text-xl px-2",
         title: "Retour au choix des designs"
       }, "\u2190")), /*#__PURE__*/React.createElement("div", {
-        className: "p-4 sm:p-6 space-y-4"
+        className: "p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scroll"
       }, /*#__PURE__*/React.createElement("div", {
         className: "mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg relative bg-gray-100"
       }, storyPreview ? /*#__PURE__*/React.createElement("img", {
@@ -1913,7 +1913,7 @@ const BirdPokedex = () => {
       React.createElement("div", {
         className: "fixed inset-0 bg-black bg-opacity-90 flex items-center justify-center z-[9999] p-0 sm:p-4"
       }, /*#__PURE__*/React.createElement("div", {
-        className: "bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-y-auto overscroll-contain flex flex-col"
+        className: "bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-hidden flex flex-col"
       }, /*#__PURE__*/React.createElement("div", {
         className: "bg-gradient-to-r from-purple-600 to-pink-600 text-white p-4 sm:p-6 rounded-none sm:rounded-t-2xl flex items-center justify-between flex-shrink-0"
       }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h3", {
@@ -1924,7 +1924,7 @@ const BirdPokedex = () => {
         onClick: close,
         className: "text-white/80 hover:text-white text-xl px-2"
       }, "\u2715")), /*#__PURE__*/React.createElement("div", {
-        className: "p-4 sm:p-6 space-y-4"
+        className: "p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scroll"
       }, /*#__PURE__*/React.createElement("div", {
         className: "mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg relative bg-gray-100"
       }, storyPreview ? /*#__PURE__*/React.createElement("img", {

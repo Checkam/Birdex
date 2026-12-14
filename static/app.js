@@ -1749,7 +1749,7 @@ const BirdPokedex = () => {
       const cfg = storyEditor.config;
       return (
         <div className="fixed inset-0 bg-black bg-opacity-90 flex items-center justify-center z-[9999] p-0 sm:p-4">
-          <div className="bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-y-auto overscroll-contain flex flex-col">
+          <div className="bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-hidden flex flex-col">
             <div className="bg-gradient-to-r from-indigo-600 to-purple-600 text-white p-4 sm:p-6 rounded-none sm:rounded-t-2xl flex items-center justify-between flex-shrink-0">
               <div>
                 <h3 className="font-bold text-lg">✏️ {storyEditor.id ? 'Modifier le template' : 'Créer un template'}</h3>
@@ -1763,7 +1763,7 @@ const BirdPokedex = () => {
                 ←
               </button>
             </div>
-            <div className="p-4 sm:p-6 space-y-4">
+            <div className="p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scroll">
               {/* Aperçu live */}
               <div className="mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg relative bg-gray-100">
                 {storyPreview ? (
@@ -1959,7 +1959,7 @@ const BirdPokedex = () => {
       // z-[9999] : passe au-dessus des panes Leaflet (z-index jusqu'à ~1000)
       <div className="fixed inset-0 bg-black bg-opacity-90 flex items-center justify-center z-[9999] p-0 sm:p-4">
         {/* Plein écran sur téléphone, carte centrée sur desktop */}
-        <div className="bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-y-auto overscroll-contain flex flex-col">
+        <div className="bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-hidden flex flex-col">
           <div className="bg-gradient-to-r from-purple-600 to-pink-600 text-white p-4 sm:p-6 rounded-none sm:rounded-t-2xl flex items-center justify-between flex-shrink-0">
             <div>
               <h3 className="font-bold text-lg">📱 Story Instagram</h3>
@@ -1967,7 +1967,7 @@ const BirdPokedex = () => {
             </div>
             <button onClick={close} className="text-white/80 hover:text-white text-xl px-2">✕</button>
           </div>
-          <div className="p-4 sm:p-6 space-y-4">
+          <div className="p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scroll">
             {/* Aperçu du design généré (canvas réel du template sélectionné) */}
             <div className="mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg relative bg-gray-100">
               {storyPreview ? (

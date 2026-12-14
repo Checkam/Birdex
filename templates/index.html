@@ -28,11 +28,19 @@
     <!-- Leaflet CSS et JS pour la carte -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        /* Scrollbar fine et discrète (modales Story / éditeur de template) */
+        .thin-scroll { scrollbar-width: thin; scrollbar-color: rgba(168, 85, 247, 0.5) transparent; }
+        .thin-scroll::-webkit-scrollbar { width: 6px; }
+        .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+        .thin-scroll::-webkit-scrollbar-thumb { background: rgba(168, 85, 247, 0.45); border-radius: 9999px; }
+        .thin-scroll::-webkit-scrollbar-thumb:hover { background: rgba(168, 85, 247, 0.75); }
+    </style>
 </head>
 <body>
     <div id="root"></div>
     <!-- App pré-compilée en JS pur : plus besoin de Babel (2,9 Mo) côté navigateur -->
-    <script src="/static/app.bundle.js?v=3.4"></script>
+    <script src="/static/app.bundle.js?v=3.5"></script>
 
     <!-- PWA Service Worker Registration -->
     <script>
