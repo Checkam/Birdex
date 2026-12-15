@@ -1,22 +1,23 @@
-const CACHE_NAME = 'birdex-v2.7';
-const RUNTIME_CACHE = 'birdex-runtime-v2.2';
+const CACHE_NAME = 'birdex-v2.8';
+const RUNTIME_CACHE = 'birdex-runtime-v2.8';
 
 // Ressources à mettre en cache lors de l'installation
 // NOTE: Only cache own files. CDN resources like tailwindcss.com
 // don't send CORS headers, causing cache.addAll to fail atomically.
 // CDN resources are handled at runtime with graceful fallback.
 // Seuls les fichiers légers et essentiels sont pré-cachés.
-// babel.min.js (~3 Mo) et tailwind.js (~400 Ko) sont EXCLUS du pré-cache :
-// ils sont chargés à la demande puis mis en cache au runtime (Cache First),
-// ce qui évite de bloquer l'installation du Service Worker sur réseau lent.
+// Leaflet (carte) et la liste des oiseaux sont chargés à la demande puis mis en
+// cache au runtime (Cache First), pour ne pas alourdir l'installation du SW.
+// URL identiques à celles de templates/index.html (versionnées ?v=) : à garder synchro
 const PRECACHE_URLS = [
   '/',
-  '/static/app.bundle.js',
-  '/static/react.production.min.js',
-  '/static/react-dom.production.min.js',
-  '/static/logo.png',
-  '/static/manifest.json'
-];
+  '/static/app.bundle.js?v=3.9',
+  '/static/app.css?v=3.9',
+  '/static/react.production.min.js?v=18.3.1',
+  '/static/react-dom.production.min.js?v=18.3.1',
+  '/static/icons/icon-96x96.png',
+  '/manifest.json'
+]
 
 // Installation du Service Worker
 self.addEventListener('install', (event) => {

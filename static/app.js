@@ -94,6 +94,44 @@ const UIHost = () => {
   );
 };
 
+// ---------------------------------------------------------------------------
+// Leaflet chargé à la demande (uniquement quand une carte s'affiche) au lieu de
+// bloquer le chargement de chaque page. Fichiers auto-hébergés : gzip + cache.
+// ---------------------------------------------------------------------------
+const LEAFLET_BASE = '/static/vendor/leaflet';
+let leafletPromise = null;
+const loadLeaflet = () => {
+  if (window.L) return Promise.resolve(window.L);
+  if (leafletPromise) return leafletPromise;
+  leafletPromise = new Promise((resolve, reject) => {
+    const cssLoaded = new Promise((done) => {
+      const css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = `${LEAFLET_BASE}/leaflet.css?v=1.9.4`;
+      css.onload = done;
+      css.onerror = done; // la carte reste utilisable, juste moins jolie
+      document.head.appendChild(css);
+    });
+    const jsLoaded = new Promise((done, fail) => {
+      const script = document.createElement('script');
+      script.src = `${LEAFLET_BASE}/leaflet.js?v=1.9.4`;
+      script.async = true;
+      script.onload = done;
+      script.onerror = () => { script.remove(); fail(new Error('Leaflet non chargé')); };
+      document.head.appendChild(script);
+    });
+    Promise.all([cssLoaded, jsLoaded]).then(() => {
+      // Chemin des icônes de marqueur (sinon déduit du CSS, pas forcément prêt)
+      window.L.Icon.Default.imagePath = `${LEAFLET_BASE}/images/`;
+      resolve(window.L);
+    }).catch((err) => {
+      leafletPromise = null; // permettre une nouvelle tentative
+      reject(err);
+    });
+  });
+  return leafletPromise;
+};
+
 // Composant d'image optimisée avec lazy loading
 const LazyImage = memo(({ src, alt, className, onClick, placeholder = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"%3E%3Crect fill="%23e5e7eb" width="400" height="300"/%3E%3C/svg%3E' }) => {
   const [imageSrc, setImageSrc] = useState(placeholder);
@@ -163,16 +201,18 @@ const LeafletMap = ({ observations, onMarkerClick }) => {
   const mapRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState(false);
 
   useEffect(() => {
     if (!mapRef.current || mapInstanceRef.current) return;
 
-    // Délai pour lazy load de la carte
-    const timer = setTimeout(() => {
-      setMapReady(true);
-    }, 100);
+    // Charger Leaflet à la demande, puis initialiser la carte
+    let cancelled = false;
+    loadLeaflet()
+      .then(() => { if (!cancelled) setMapReady(true); })
+      .catch(() => { if (!cancelled) setMapError(true); });
 
-    return () => clearTimeout(timer);
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -229,6 +269,13 @@ const LeafletMap = ({ observations, onMarkerClick }) => {
     };
   }, [observations, onMarkerClick, mapReady]);
 
+  if (mapError) {
+    return (
+      <div style={{ width: '100%', height: '100%', minHeight: '300px' }} className="flex items-center justify-center text-sm text-gray-500 text-center p-4">
+        Carte indisponible (connexion trop lente ?). Réessayez plus tard.
+      </div>
+    );
+  }
   return <div ref={mapRef} style={{ width: '100%', height: '100%', minHeight: '300px' }} />;
 };
 
@@ -241,9 +288,21 @@ const MapPicker = ({ initialCoords, onLocationSelect, onClose }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [leafletReady, setLeafletReady] = useState(!!window.L);
+  const [leafletError, setLeafletError] = useState(false);
+
+  // Charger Leaflet à la demande
+  useEffect(() => {
+    if (window.L) return;
+    let cancelled = false;
+    loadLeaflet()
+      .then(() => { if (!cancelled) setLeafletReady(true); })
+      .catch(() => { if (!cancelled) setLeafletError(true); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
-    if (!mapRef.current || mapInstanceRef.current) return;
+    if (!leafletReady || !mapRef.current || mapInstanceRef.current) return;
 
     const startLat = initialCoords?.lat || 46.603354;
     const startLng = initialCoords?.lng || 1.888334;
@@ -295,7 +354,7 @@ const MapPicker = ({ initialCoords, onLocationSelect, onClose }) => {
         markerRef.current = null;
       }
     };
-  }, [initialCoords]);
+  }, [initialCoords, leafletReady]);
 
   const handleConfirm = () => {
     if (selectedCoords) {
@@ -402,7 +461,13 @@ const MapPicker = ({ initialCoords, onLocationSelect, onClose }) => {
           )}
         </div>
 
-        <div ref={mapRef} className="flex-1 min-h-0" style={{ minHeight: '200px' }} />
+        {leafletError ? (
+          <div className="flex-1 min-h-0 flex items-center justify-center text-sm text-gray-500 text-center p-4" style={{ minHeight: '200px' }}>
+            Carte indisponible (connexion trop lente ?). Vous pouvez saisir le lieu à la main.
+          </div>
+        ) : (
+          <div ref={mapRef} className="flex-1 min-h-0" style={{ minHeight: '200px' }} />
+        )}
 
         <div className="p-3 sm:p-4 flex gap-2 border-t flex-shrink-0 bg-white">
           <button

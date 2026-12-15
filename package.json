@@ -1,0 +1,22 @@
+{
+  "name": "birdex",
+  "private": true,
+  "description": "Build du front Birdex (JSX -> JS minifié, CSS Tailwind précompilé). Le serveur Flask n'en a pas besoin.",
+  "scripts": {
+    "build": "npm run build:js && npm run build:css",
+    "build:js": "babel static/app.js -o static/app.bundle.js && terser static/app.bundle.js --compress --mangle --format ascii_only=true -o static/app.bundle.js",
+    "build:css": "tailwindcss -c scripts/tailwind.config.js -i scripts/tailwind.input.css -o static/app.css --minify",
+    "build:birds": "python3 scripts/build_birds_min.py"
+  },
+  "babel": {
+    "presets": [["@babel/preset-react", { "runtime": "classic" }]],
+    "generatorOpts": { "jsescOption": { "minimal": false } }
+  },
+  "devDependencies": {
+    "@babel/cli": "8.1.7",
+    "@babel/core": "8.1.7",
+    "@babel/preset-react": "8.1.5",
+    "tailwindcss": "3.4.19",
+    "terser": "5.51.4"
+  }
+}

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Birdex</title>
-    <link rel="icon" type="image/png" href="/static/logo.png">
+    <link rel="icon" type="image/png" sizes="96x96" href="/static/icons/icon-96x96.png">
 
     <!-- PWA Manifest -->
     <link rel="manifest" href="/manifest.json">
@@ -20,14 +20,14 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Birdex">
 
-<script src="/static/react.production.min.js"></script>
-    <script src="/static/react-dom.production.min.js"></script>
+    <!-- Scripts en defer : la page n'attend plus leur téléchargement pour s'afficher
+         (l'ordre d'exécution est conservé : React, ReactDOM, puis l'app) -->
+    <script defer src="/static/react.production.min.js?v=18.3.1"></script>
+    <script defer src="/static/react-dom.production.min.js?v=18.3.1"></script>
     <!-- CSS Tailwind précompilé (scripts/build.sh) : remplace le runtime tailwind.js (400 Ko) -->
-    <link rel="stylesheet" href="/static/app.css?v=3.8">
+    <link rel="stylesheet" href="/static/app.css?v=3.9">
 
-    <!-- Leaflet CSS et JS pour la carte -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Leaflet (carte) : chargé à la demande par l'app, voir loadLeaflet() dans app.js -->
     <style>
         /* Scrollbar fine et discrète (modales Story / éditeur de template) */
         .thin-scroll { scrollbar-width: thin; scrollbar-color: rgba(168, 85, 247, 0.5) transparent; }
@@ -40,7 +40,7 @@
 <body>
     <div id="root"></div>
     <!-- App pré-compilée en JS pur : plus besoin de Babel (2,9 Mo) côté navigateur -->
-    <script src="/static/app.bundle.js?v=3.8"></script>
+    <script defer src="/static/app.bundle.js?v=3.9"></script>
 
     <!-- PWA Service Worker Registration -->
     <script>

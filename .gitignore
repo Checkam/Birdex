@@ -4,3 +4,4 @@ __pycache__/
 *.pyd
 .secret_key
 *.db
+node_modules/
