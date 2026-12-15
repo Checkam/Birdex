@@ -783,15 +783,33 @@ def save_discoveries():
                     WHERE id = ?
                 """, (discovery_id,))
 
-            # Supprimer les anciennes photos pour cet oiseau (évite les doublons)
-            c.execute("""
-                DELETE FROM photos
-                WHERE discovery_id = ? AND user_id = ?
-            """, (discovery_id, user_id))
+            # GARDE-FOU ANTI-PERTE DE DONNÉES
+            # Le client peut envoyer des oiseaux dont les photos ne sont pas
+            # chargées (compteurs vides du chargement léger, ou pas de clé
+            # "photos"). Avant, on supprimait toutes les photos de l'oiseau puis
+            # on ne réinsérait que celles qui contenaient une image : les autres
+            # étaient PERDUES. Désormais, si la liste n'est pas complète, on ne
+            # supprime rien et on ajoute seulement les nouvelles photos.
+            photos_in = bird_data.get('photos') if isinstance(bird_data, dict) else None
+            complete = isinstance(photos_in, list) and all(
+                isinstance(p, dict) and p.get('photo') for p in photos_in)
+
+            if complete:
+                # Liste complète : remplacement (gère édition et suppression)
+                c.execute("""
+                    DELETE FROM photos
+                    WHERE discovery_id = ? AND user_id = ?
+                """, (discovery_id, user_id))
+                photos_to_insert = photos_in
+            else:
+                photos_to_insert = [p for p in (photos_in or [])
+                                    if isinstance(p, dict) and p.get('photo') and 'id' not in p]
+                logger.warning(f"⚠️ Oiseau {bird_number} (user {user_id}) : liste de photos incomplète, "
+                               f"aucune suppression, {len(photos_to_insert)} nouvelle(s) photo(s) ajoutée(s)")
 
             # Traiter les photos
-            if 'photos' in bird_data and isinstance(bird_data['photos'], list):
-                for photo_data in bird_data['photos']:
+            if photos_to_insert:
+                for photo_data in photos_to_insert:
                     if 'photo' not in photo_data or not photo_data['photo']:
                         continue
 

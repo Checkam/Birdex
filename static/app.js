@@ -950,12 +950,15 @@ const BirdPokedex = () => {
     });
   };
 
-  const saveDiscoveries = async (newDiscoveries) => {
+  // N'envoie QUE l'oiseau modifié : les autres peuvent n'avoir que des compteurs
+  // (chargement léger) et ne doivent surtout pas être renvoyés au serveur.
+  const saveDiscoveries = async (newDiscoveries, birdNumber) => {
     addDebugLog(`💾 Compression des images...`);
+    const toSend = birdNumber ? { [birdNumber]: newDiscoveries[birdNumber] } : newDiscoveries;
 
     // Compresser toutes les images avant envoi
     const compressed = {};
-    for (const [birdNum, birdData] of Object.entries(newDiscoveries)) {
+    for (const [birdNum, birdData] of Object.entries(toSend)) {
       compressed[birdNum] = { ...birdData };
 
       if (birdData.photos && Array.isArray(birdData.photos)) {
@@ -1691,7 +1694,7 @@ const BirdPokedex = () => {
     };
 
     setDiscoveries(newDiscoveries);
-    saveDiscoveries(newDiscoveries);
+    saveDiscoveries(newDiscoveries, selectedBird.number);
 
     setCaptureData({
       photo: null,
@@ -1737,7 +1740,7 @@ const BirdPokedex = () => {
     };
 
     setDiscoveries(newDiscoveries);
-    saveDiscoveries(newDiscoveries);
+    saveDiscoveries(newDiscoveries, selectedBird.number);
 
     setCaptureData({
       photo: null,
@@ -1768,7 +1771,7 @@ const BirdPokedex = () => {
     };
 
     setDiscoveries(newDiscoveries);
-    saveDiscoveries(newDiscoveries);
+    saveDiscoveries(newDiscoveries, selectedBird.number);
 
     setCaptureData({
       photo: null,
@@ -3145,7 +3148,7 @@ const BirdPokedex = () => {
                           }
                         };
                         setDiscoveries(newDiscoveries);
-                        saveDiscoveries(newDiscoveries);
+                        saveDiscoveries(newDiscoveries, selectedBird.number);
                       }}
                       placeholder="Ajoutez vos notes sur cet oiseau (comportement, habitat, observations personnelles...)"
                       className="w-full p-2 border-2 border-yellow-300 rounded resize-none focus:outline-none focus:border-yellow-400"
