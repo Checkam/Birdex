@@ -15,6 +15,20 @@ const MapIcon = (props) => <span {...props}>🗺️</span>;
 const User = (props) => <span {...props}>👤</span>;
 const LogOut = (props) => <span {...props}>🚪</span>;
 
+// Bouton « Retour » commun à tous les écrans (pastille avec chevron)
+const BackButton = ({ onClick, theme, label = 'Retour' }) => (
+  <button
+    onClick={onClick}
+    className={`inline-flex items-center gap-1 pl-2 pr-4 py-1.5 mb-4 rounded-full text-sm font-semibold transition active:scale-95 ${theme?.backBtn || 'bg-white/15 hover:bg-white/25 text-white'}`}
+    aria-label={label}
+  >
+    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12.5 4.5 7 10l5.5 5.5" />
+    </svg>
+    {label}
+  </button>
+);
+
 // ---------------------------------------------------------------------------
 // Notifications & confirmations in-app (remplacent alert/confirm natifs).
 // Hôte monté dans sa propre racine React : showToast/appConfirm sont donc
@@ -548,6 +562,7 @@ const BirdPokedex = () => {
   const [selectedBird, setSelectedBird] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [user, setUser] = useState(null);
+  const [sessionChecked, setSessionChecked] = useState(false); // vérification de session terminée
   const [authMode, setAuthMode] = useState('login'); // 'login' ou 'register'
   const [authError, setAuthError] = useState('');
   const [showMapPicker, setShowMapPicker] = useState(false);
@@ -812,6 +827,8 @@ const BirdPokedex = () => {
     } catch (error) {
       console.error('Erreur de vérification session:', error);
       setView('auth');
+    } finally {
+      setSessionChecked(true);
     }
   };
 
@@ -1705,7 +1722,7 @@ const BirdPokedex = () => {
       sex: '',
       note: ''
     });
-    setView('detail');
+    goBack('detail');
   };
 
   const handleEditSave = async () => {
@@ -1752,7 +1769,7 @@ const BirdPokedex = () => {
       note: ''
     });
     setEditPhotoIndex(null);
-    setView('detail');
+    goBack('detail');
   };
 
   const handleDeletePhoto = async () => {
@@ -1783,7 +1800,7 @@ const BirdPokedex = () => {
       note: ''
     });
     setEditPhotoIndex(null);
-    setView('detail');
+    goBack('detail');
   };
 
   const getLocation = () => {
@@ -1812,6 +1829,141 @@ const BirdPokedex = () => {
   const totalPhotos = Object.values(discoveries).reduce(
     (sum, bird) => sum + (bird.photos?.length || 0), 0
   );
+
+  // ---------------------------------------------------------------------------
+  // NAVIGATION ET BOUTON RETOUR
+  // L'app change d'écran via `view` sans recharger la page. Chaque écran (et
+  // chaque fenêtre : story, visionneuse photo, carte) reçoit une entrée dans
+  // l'historique du navigateur : le bouton retour du téléphone / navigateur /
+  // app Android revient à l'écran précédent au lieu de quitter Birdex.
+  // ---------------------------------------------------------------------------
+  const ROOT_VIEWS = ['list', 'auth'];
+  const navRef = useRef({});
+  navRef.current = { view, user, selectedBird, editPhotoIndex, sessionChecked };
+  const navFromPopRef = useRef(false);    // changement de vue provoqué par popstate
+  const pendingRootRef = useRef(null);    // vue racine à afficher après un retour multiple
+  const ignorePopRef = useRef(false);     // popstate déclenché par nous-mêmes (fermeture de fenêtre)
+  const overlayClosedByPopRef = useRef(false);
+  const prevOverlayRef = useRef(false);
+
+  const overlayOpen = !!imageViewer || !!activeStory || showMapPicker;
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = overlayOpen;
+  const closeOverlaysRef = useRef(() => {});
+  closeOverlaysRef.current = () => {
+    setImageViewer(null);
+    setShowMapPicker(false);
+    if (activeStory) {
+      if (storyPreview) URL.revokeObjectURL(storyPreview);
+      setStoryPreview(null);
+      setActiveStory(null);
+      setStoryBusy(false);
+      setStoryHint(null);
+      setStoryEditor(null);
+    }
+  };
+
+  const historyDepth = () => {
+    const st = window.history.state;
+    return st && st.birdex ? (st.depth || 0) : 0;
+  };
+
+  // Vue réellement affichable (ex. après un rechargement, plus d'oiseau sélectionné)
+  const sanitizeView = (v) => {
+    const { user: u, selectedBird: bird, editPhotoIndex: idx, sessionChecked: checked } = navRef.current;
+    const known = ['list', 'auth', 'detail', 'capture', 'edit', 'stats', 'gallery', 'map', 'share', 'settings', 'admin'];
+    if (!known.includes(v)) v = 'list';
+    if (!u) return checked ? 'auth' : 'list'; // session pas encore vérifiée : rester sur la liste
+    if (v === 'auth') return 'list';
+    if ((v === 'detail' || v === 'capture') && !bird) return 'list';
+    if (v === 'edit' && (!bird || idx === null)) return bird ? 'detail' : 'list';
+    if (v === 'admin' && !u.is_admin) return 'list';
+    return v;
+  };
+
+  const showViewFromHistory = (v) => {
+    if (v !== navRef.current.view) {
+      navFromPopRef.current = true;
+      setView(v);
+    }
+  };
+
+  // Retour « logique » des boutons de l'app : revient dans l'historique si
+  // possible (même effet que le bouton retour du téléphone), sinon va à `fallback`.
+  const goBack = (fallback = 'list') => {
+    if (historyDepth() > 0) window.history.back();
+    else setView(fallback);
+  };
+
+  // Chaque changement d'écran -> entrée d'historique
+  useEffect(() => {
+    if (navFromPopRef.current) { navFromPopRef.current = false; return; }
+    const st = window.history.state;
+    const depth = historyDepth();
+    if (ROOT_VIEWS.includes(view)) {
+      if (depth > 0) {
+        // Retour à l'accueil depuis un écran profond : on dépile tout
+        pendingRootRef.current = view;
+        window.history.go(-depth);
+      } else {
+        window.history.replaceState({ birdex: true, view, depth: 0 }, '');
+      }
+      return;
+    }
+    if (st && st.birdex && st.view === view && !st.overlay) return;
+    window.history.pushState({ birdex: true, view, depth: depth + 1 }, '');
+  }, [view]);
+
+  // Ouverture / fermeture d'une fenêtre (story, visionneuse, carte de sélection)
+  useEffect(() => {
+    if (overlayOpen && !prevOverlayRef.current) {
+      window.history.pushState({ birdex: true, view: navRef.current.view, depth: historyDepth() + 1, overlay: true }, '');
+    } else if (!overlayOpen && prevOverlayRef.current) {
+      if (overlayClosedByPopRef.current) {
+        overlayClosedByPopRef.current = false;
+      } else if (window.history.state && window.history.state.overlay) {
+        ignorePopRef.current = true; // fermée par un bouton : retirer son entrée
+        window.history.back();
+      }
+    }
+    prevOverlayRef.current = overlayOpen;
+  }, [overlayOpen]);
+
+  // Bouton retour du téléphone / navigateur
+  useEffect(() => {
+    const onPop = (e) => {
+      if (ignorePopRef.current) { ignorePopRef.current = false; return; }
+      if (overlayOpenRef.current) {
+        overlayClosedByPopRef.current = true;
+        closeOverlaysRef.current();
+        return;
+      }
+      if (pendingRootRef.current) {
+        const root = sanitizeView(pendingRootRef.current);
+        pendingRootRef.current = null;
+        window.history.replaceState({ birdex: true, view: root, depth: 0 }, '');
+        showViewFromHistory(root);
+        return;
+      }
+      const st = e.state;
+      const wanted = st && st.birdex ? st.view : 'list';
+      const v = sanitizeView(wanted);
+      if (v !== wanted && st && st.birdex) {
+        window.history.replaceState({ ...st, view: v }, '');
+      }
+      showViewFromHistory(v);
+    };
+    window.addEventListener('popstate', onPop);
+    // Utilisé par l'app Android (Capacitor) : true si Birdex a géré le retour
+    window.birdexHandleBack = () => {
+      if (overlayOpenRef.current || historyDepth() > 0) { window.history.back(); return true; }
+      return false;
+    };
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      delete window.birdexHandleBack;
+    };
+  }, []);
 
   const currentTheme = themes[theme];
 
@@ -2622,13 +2774,7 @@ const BirdPokedex = () => {
       <div className={`min-h-screen ${currentTheme.bg} p-4`}>
         <div className="max-w-2xl mx-auto">
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <button
-              onClick={() => setView('list')}
-              className={`flex items-center gap-2 ${currentTheme.text} mb-4 hover:opacity-80`}
-            >
-              <ChevronLeft size={24} />
-              Retour
-            </button>
+            <BackButton theme={currentTheme} onClick={() => goBack('list')} />
             <h2 className={`text-2xl font-bold ${currentTheme.text}`}>Statistiques</h2>
           </div>
 
@@ -2847,13 +2993,7 @@ const BirdPokedex = () => {
       <div className={`min-h-screen ${currentTheme.bg} p-4`}>
         <div className="max-w-4xl mx-auto">
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <button
-              onClick={() => setView('list')}
-              className={`flex items-center gap-2 ${currentTheme.text} mb-4 hover:opacity-80`}
-            >
-              <ChevronLeft size={24} />
-              Retour
-            </button>
+            <BackButton theme={currentTheme} onClick={() => goBack('list')} />
             <h2 className={`text-2xl font-bold ${currentTheme.text}`}>Galerie Photos</h2>
             <p className={`${currentTheme.textSecondary} text-sm`}>{allPhotos.length} photo(s) {geoFilter.country ? `(filtrée${geoFilter.region ? ' par région' : ' par pays'})` : 'au total'}</p>
           </div>
@@ -3094,16 +3234,7 @@ const BirdPokedex = () => {
       <div className={`min-h-screen ${currentTheme.bg} p-4`}>
         <div className="max-w-7xl mx-auto">
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <button
-              onClick={() => {
-                setSelectedBird(null);
-                setView('list');
-              }}
-              className={`flex items-center gap-2 ${currentTheme.text} mb-4 hover:opacity-80`}
-            >
-              <ChevronLeft size={24} />
-              Retour
-            </button>
+            <BackButton theme={currentTheme} onClick={() => goBack('list')} />
           </div>
 
           {/* Layout Split Screen : Info à gauche, Carte à droite */}
@@ -3345,13 +3476,7 @@ const BirdPokedex = () => {
       <div className={`min-h-screen ${currentTheme.bg} p-4`}>
         <div className="max-w-2xl mx-auto">
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <button
-              onClick={() => setView('detail')}
-              className={`flex items-center gap-2 ${currentTheme.text} mb-4 hover:opacity-80`}
-            >
-              <ChevronLeft size={24} />
-              Retour
-            </button>
+            <BackButton theme={currentTheme} onClick={() => goBack('detail')} />
             <h2 className={`text-2xl font-bold ${currentTheme.text}`}>Nouvelle observation</h2>
             <p className={currentTheme.textSecondary}>{selectedBird.nom_francais}</p>
           </div>
@@ -3497,7 +3622,7 @@ const BirdPokedex = () => {
             {/* Boutons */}
             <div className="flex gap-2 pt-4">
               <button
-                onClick={() => setView('detail')}
+                onClick={() => goBack('detail')}
                 className={`flex-1 ${currentTheme.btnSecondary} py-3 rounded-lg font-bold transition`}
               >
                 Annuler
@@ -3522,9 +3647,8 @@ const BirdPokedex = () => {
       <div className={`min-h-screen ${currentTheme.bg} p-4`}>
         <div className="max-w-2xl mx-auto">
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <button
-              onClick={() => {
-                setView('detail');
+            <BackButton theme={currentTheme} onClick={() => {
+                goBack('detail');
                 setEditPhotoIndex(null);
                 setCaptureData({
                   photo: null,
@@ -3535,12 +3659,7 @@ const BirdPokedex = () => {
                   sex: '',
                   note: ''
                 });
-              }}
-              className={`flex items-center gap-2 ${currentTheme.text} mb-4 hover:opacity-80`}
-            >
-              <ChevronLeft size={24} />
-              Retour
-            </button>
+              }} />
             <h2 className={`text-2xl font-bold ${currentTheme.text}`}>Modifier l'observation</h2>
             <p className={currentTheme.textSecondary}>{selectedBird.nom_francais}</p>
           </div>
@@ -3688,7 +3807,7 @@ const BirdPokedex = () => {
               <div className="flex gap-2">
                 <button
                   onClick={() => {
-                    setView('detail');
+                    goBack('detail');
                     setEditPhotoIndex(null);
                     setCaptureData({
                       photo: null,
@@ -3749,13 +3868,7 @@ const BirdPokedex = () => {
       <div className={`min-h-screen ${currentTheme.bg} p-4`}>
         <div className="max-w-2xl mx-auto">
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <button
-              onClick={() => setView('list')}
-              className={`flex items-center gap-2 ${currentTheme.text} mb-4 hover:opacity-80`}
-            >
-              <ChevronLeft size={24} />
-              Retour
-            </button>
+            <BackButton theme={currentTheme} onClick={() => goBack('list')} />
             <h2 className={`text-2xl font-bold ${currentTheme.text}`}>Minimap des Observations</h2>
             <p className={`${currentTheme.textSecondary} text-sm`}>{allObservations.length} observation(s) géolocalisée(s)</p>
           </div>
@@ -3844,13 +3957,7 @@ const BirdPokedex = () => {
       <div className={`min-h-screen ${currentTheme.bg} p-4`}>
         <div className="max-w-2xl mx-auto">
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <button
-              onClick={() => setView('list')}
-              className={`flex items-center gap-2 ${currentTheme.text} mb-4 hover:opacity-80`}
-            >
-              <ChevronLeft size={24} />
-              Retour
-            </button>
+            <BackButton theme={currentTheme} onClick={() => goBack('list')} />
             <h2 className={`text-2xl font-bold ${currentTheme.text}`}>Partager mon profil</h2>
             <p className={`${currentTheme.textSecondary} text-sm`}>Partagez vos découvertes avec vos amis</p>
           </div>
@@ -3955,13 +4062,7 @@ const BirdPokedex = () => {
       <div className={`min-h-screen ${currentTheme.bg} p-4`}>
         <div className="max-w-2xl mx-auto">
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <button
-              onClick={() => setView('list')}
-              className={`flex items-center gap-2 ${currentTheme.text} mb-4 hover:opacity-80`}
-            >
-              <ChevronLeft size={24} />
-              Retour
-            </button>
+            <BackButton theme={currentTheme} onClick={() => goBack('list')} />
             <h2 className={`text-2xl font-bold ${currentTheme.text}`}>⚙️ Paramètres</h2>
             <p className={`${currentTheme.textSecondary} text-sm`}>Personnalisez votre expérience</p>
           </div>
@@ -4325,13 +4426,7 @@ const BirdPokedex = () => {
       <div className={`min-h-screen ${currentTheme.bg} p-4`}>
         <div className="max-w-4xl mx-auto">
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <button
-              onClick={() => setView('list')}
-              className={`flex items-center gap-2 ${currentTheme.text} mb-4 hover:opacity-80`}
-            >
-              <ChevronLeft size={24} />
-              Retour
-            </button>
+            <BackButton theme={currentTheme} onClick={() => goBack('list')} />
             <h2 className={`text-2xl font-bold ${currentTheme.text}`}>⚙️ Administration</h2>
             <p className={`${currentTheme.textSecondary} text-sm`}>Statistiques et gestion du site</p>
           </div>
