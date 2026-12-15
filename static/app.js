@@ -1,6 +1,9 @@
 // Use React UMD globals (React and ReactDOM are loaded via script tags in index.html)
 const { useState, useEffect, useRef, useMemo, useCallback, memo } = React;
 
+// Version de static/oiseaux.min.json : à incrémenter quand la liste change
+const BIRDS_DATA_VERSION = 1;
+
 // Minimal icon components to avoid needing lucide-react in the browser build
 const Camera = (props) => <span {...props}>📷</span>;
 const Search = (props) => <span {...props}>🔍</span>;
@@ -540,9 +543,10 @@ const BirdPokedex = () => {
     checkUserSession();
   }, []);
 
-  // Charger les données des oiseaux
+  // Charger les données des oiseaux (liste allégée générée par scripts/build_birds_min.py,
+  // versionnée pour être mise en cache 1 an par le navigateur)
   useEffect(() => {
-    fetch('static/oiseau.json')
+    fetch(`/static/oiseaux.min.json?v=${BIRDS_DATA_VERSION}`)
       .catch(() => {
         // Fallback: utiliser les données du document uploadé
         return {

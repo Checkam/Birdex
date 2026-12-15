@@ -8,6 +8,9 @@ const {
   memo
 } = React;
 
+// Version de static/oiseaux.min.json : à incrémenter quand la liste change
+const BIRDS_DATA_VERSION = 1;
+
 // Minimal icon components to avoid needing lucide-react in the browser build
 const Camera = props => /*#__PURE__*/React.createElement("span", props, "\uD83D\uDCF7");
 const Search = props => /*#__PURE__*/React.createElement("span", props, "\uD83D\uDD0D");
@@ -524,9 +527,10 @@ const BirdPokedex = () => {
     checkUserSession();
   }, []);
 
-  // Charger les données des oiseaux
+  // Charger les données des oiseaux (liste allégée générée par scripts/build_birds_min.py,
+  // versionnée pour être mise en cache 1 an par le navigateur)
   useEffect(() => {
-    fetch('static/oiseau.json').catch(() => {
+    fetch(`/static/oiseaux.min.json?v=${BIRDS_DATA_VERSION}`).catch(() => {
       // Fallback: utiliser les données du document uploadé
       return {
         json: () => Promise.resolve([{
