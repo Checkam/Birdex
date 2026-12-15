@@ -58,9 +58,16 @@ app.config['CACHE_DEFAULT_TIMEOUT'] = 300
 cache = Cache(app)
 
 # Configuration CORS (autoriser uniquement votre domaine en production)
+# CORS : uniquement les origines de confiance. Le site, l'app mobile (Capacitor
+# avec server.url) et le dev local font des requêtes same-origin, qui n'ont pas
+# besoin de CORS. Ne JAMAIS remettre "*" avec supports_credentials=True : cela
+# permettrait à n'importe quel site de lire l'API au nom d'un utilisateur connecté.
+# Autres origines (séparées par des virgules) : variable BIRDEX_CORS_ORIGINS.
+CORS_ORIGINS = [o.strip() for o in os.environ.get(
+    'BIRDEX_CORS_ORIGINS', 'https://birdex.bzh-cloud.fr').split(',') if o.strip()]
 CORS(app,
      supports_credentials=True,
-     origins=["*"],  # TODO: Remplacer par votre domaine en production
+     origins=CORS_ORIGINS,
      allow_headers=["Content-Type", "Authorization"],
      methods=["GET", "POST", "PUT", "DELETE"])
 
