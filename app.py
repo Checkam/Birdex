@@ -2,6 +2,7 @@ from flask import Flask, jsonify, request, render_template, session, make_respon
 import json
 import sqlite3
 import hashlib
+import gzip
 import secrets
 import uuid
 import os
@@ -319,6 +320,74 @@ def log_response_info(response):
     if request.method == 'POST':
         logger.info(f'→ RESPONSE: {response.status}')
         logger.info('='*60)
+    return response
+
+# ============================================================================
+# PERFORMANCE RÉSEAU : compression gzip + cache navigateur
+# Pensé pour les connexions lentes (3G, campagne) : moins d'octets et moins
+# d'allers-retours. Fonctionne derrière nginx (qui ne recompresse pas une
+# réponse déjà encodée) comme en local / Docker.
+# ============================================================================
+
+GZIP_MIN_SIZE = 1024
+GZIP_MIMETYPES = {
+    'application/json', 'application/javascript', 'text/javascript',
+    'application/manifest+json', 'image/svg+xml',
+}
+_gzip_static_cache = {}  # (chemin, etag) -> octets gzip, pour ne compresser qu'une fois
+
+
+def _is_compressible(mimetype):
+    return bool(mimetype) and (mimetype.startswith('text/') or mimetype in GZIP_MIMETYPES)
+
+
+@app.after_request
+def optimize_response(response):
+    """Ajoute les en-têtes de cache des fichiers statiques puis compresse en gzip."""
+    path = request.path
+
+    # Cache navigateur : les URL versionnées (?v=...) ne changent jamais -> 1 an.
+    # Les autres fichiers statiques : 1 jour (puis revalidation via ETag).
+    # sw.js / manifest.json / HTML / API ne sont pas concernés.
+    if path.startswith('/static/') and response.status_code in (200, 304):
+        if request.args.get('v'):
+            response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+        else:
+            response.headers['Cache-Control'] = 'public, max-age=86400'
+
+    if (response.status_code != 200
+            or response.headers.get('Content-Encoding')
+            or 'gzip' not in request.headers.get('Accept-Encoding', '').lower()
+            or not _is_compressible(response.mimetype)):
+        return response
+
+    response.vary.add('Accept-Encoding')
+    if response.content_length is not None and response.content_length < GZIP_MIN_SIZE:
+        return response
+
+    is_static = path.startswith('/static/') or path in ('/sw.js', '/manifest.json')
+    cache_key = (path, response.headers.get('ETag')) if is_static and response.headers.get('ETag') else None
+
+    compressed = _gzip_static_cache.get(cache_key) if cache_key else None
+    if compressed is None:
+        response.direct_passthrough = False
+        data = response.get_data()
+        if len(data) < GZIP_MIN_SIZE:
+            return response
+        compressed = gzip.compress(data, compresslevel=6)
+        if cache_key:
+            _gzip_static_cache[cache_key] = compressed
+
+    else:
+        # Version gzip déjà en mémoire : refermer le fichier ouvert par send_file
+        close = getattr(response.response, 'close', None)
+        if callable(close):
+            close()
+
+    response.direct_passthrough = False
+    response.set_data(compressed)
+    response.headers['Content-Encoding'] = 'gzip'
+    response.headers['Content-Length'] = str(len(compressed))
     return response
 
 # ============================================================================
