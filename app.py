@@ -1136,7 +1136,7 @@ def update_theme():
     data = request.json
     theme = data.get('theme')
 
-    if theme not in ['pokemon', 'dark', 'white']:
+    if theme not in ['pokemon', 'dark', 'white', 'modern']:
         return jsonify({"error": "Thème invalide"}), 400
 
     user_id = session['user_id']

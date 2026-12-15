@@ -504,27 +504,45 @@ const MapPicker = ({ initialCoords, onLocationSelect, onClose }) => {
 };
 
 // Thèmes disponibles
+// Thèmes : classes Tailwind par rôle. Les valeurs sont écrites en entier (pas de
+// concaténation) pour que le CSS précompilé les contienne.
+//   swatch / swatchText : aperçu dans le sélecteur (paramètres, inscription)
+//   backBtn : bouton Retour   statsBox : encart des compteurs dans l'en-tête
+//   listHover : survol d'une ligne de la liste
 const themes = {
   pokemon: {
     name: 'Pokémon',
+    description: 'Le Pokédex rouge classique',
+    swatch: 'bg-gradient-to-br from-red-500 to-red-700',
+    swatchText: 'text-white',
     bg: 'bg-red-600',
-    bgHeader: 'bg-red-700',
+    bgHeader: 'bg-gradient-to-b from-red-600 to-red-700 shadow-lg',
     bgNav: 'bg-red-500',
-    btnPrimary: 'bg-red-500 hover:bg-red-600 text-white',
-    btnSecondary: 'bg-white text-red-600 hover:bg-red-100',
-    btnSuccess: 'bg-green-500 hover:bg-green-600 text-white',
-    btnDanger: 'bg-red-500 hover:bg-red-600 text-white',
+    btnPrimary: 'bg-red-500 hover:bg-red-600 text-white shadow-sm',
+    btnSecondary: 'bg-white text-red-600 hover:bg-red-50 shadow-sm',
+    btnSuccess: 'bg-green-500 hover:bg-green-600 text-white shadow-sm',
+    btnDanger: 'bg-red-500 hover:bg-red-600 text-white shadow-sm',
     text: 'text-white',
     textSecondary: 'text-red-200',
     gradient: 'bg-gradient-to-r from-red-500 to-red-600',
     border: 'border-gray-300',
     card: 'bg-white',
-    accent: 'text-yellow-300'
+    accent: 'text-yellow-300',
+    backBtn: 'bg-white/15 hover:bg-white/25 text-white',
+    statsBox: 'bg-black/25 text-white ring-1 ring-white/10',
+    listHover: 'hover:bg-red-50',
+    gradientText: 'text-white',
+    sectionHeader: 'bg-gradient-to-r from-red-500 to-red-600 text-white',
+    input: 'border-2 border-gray-300 rounded-xl bg-white focus:outline-none focus:border-red-500 focus:ring-4 focus:ring-red-500/15',
+    navBtn: 'rounded-xl'
   },
   dark: {
-    name: 'Dark',
+    name: 'Sombre',
+    description: 'Ardoise, reposant pour les yeux',
+    swatch: 'bg-gradient-to-br from-slate-600 to-slate-900',
+    swatchText: 'text-slate-100',
     bg: 'bg-gradient-to-br from-slate-700 via-slate-800 to-gray-800',
-    bgHeader: 'bg-gradient-to-r from-slate-700 to-slate-800',
+    bgHeader: 'bg-gradient-to-r from-slate-700 to-slate-800 shadow-lg',
     bgNav: 'bg-slate-700',
     btnPrimary: 'bg-indigo-500 hover:bg-indigo-600 text-white shadow-md',
     btnSecondary: 'bg-slate-600 text-slate-100 hover:bg-slate-500 border border-slate-500',
@@ -535,12 +553,22 @@ const themes = {
     gradient: 'bg-gradient-to-r from-indigo-700 to-purple-700',
     border: 'border-slate-600',
     card: 'bg-slate-700 shadow-lg',
-    accent: 'text-indigo-300'
+    accent: 'text-indigo-300',
+    backBtn: 'bg-white/10 hover:bg-white/20 text-slate-100',
+    statsBox: 'bg-black/25 text-white ring-1 ring-white/10',
+    listHover: 'hover:bg-slate-600',
+    gradientText: 'text-white',
+    sectionHeader: 'bg-gradient-to-r from-indigo-700 to-purple-700 text-white',
+    input: 'border-2 border-gray-300 rounded-xl bg-white focus:outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20',
+    navBtn: 'rounded-xl'
   },
   white: {
-    name: 'Light',
+    name: 'Clair',
+    description: 'Tons sable et doré',
+    swatch: 'bg-gradient-to-br from-amber-100 to-yellow-300',
+    swatchText: 'text-amber-900',
     bg: 'bg-gradient-to-br from-amber-50 via-stone-100 to-yellow-50',
-    bgHeader: 'bg-gradient-to-r from-amber-600 to-yellow-600',
+    bgHeader: 'bg-gradient-to-r from-amber-600 to-yellow-600 shadow-lg',
     bgNav: 'bg-amber-50 shadow-sm',
     btnPrimary: 'bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-white shadow-md',
     btnSecondary: 'bg-white text-amber-700 hover:bg-amber-50 border-2 border-amber-200',
@@ -551,9 +579,83 @@ const themes = {
     gradient: 'bg-gradient-to-r from-amber-600 to-yellow-600',
     border: 'border-amber-200',
     card: 'bg-white shadow-lg',
-    accent: 'text-amber-600'
+    accent: 'text-amber-600',
+    backBtn: 'bg-white/20 hover:bg-white/30 text-white',
+    statsBox: 'bg-black/20 text-white ring-1 ring-white/10',
+    listHover: 'hover:bg-amber-50',
+    gradientText: 'text-white',
+    sectionHeader: 'bg-gradient-to-r from-amber-600 to-yellow-600 text-white',
+    input: 'border-2 border-amber-200 rounded-xl bg-white focus:outline-none focus:border-amber-500 focus:ring-4 focus:ring-amber-500/20',
+    navBtn: 'rounded-xl'
+  },
+  modern: {
+    name: 'Moderne',
+    description: 'Épuré, verre dépoli, façon Apple',
+    swatch: 'bg-gradient-to-br from-white to-[#e8e8ed] border border-black/10',
+    swatchText: 'text-[#1d1d1f]',
+    bg: 'bg-[#f5f5f7]',
+    bgHeader: 'bg-white/80 backdrop-blur-xl shadow-[0_1px_0_rgba(0,0,0,0.06)]',
+    bgNav: 'bg-white/70 backdrop-blur-xl',
+    btnPrimary: 'bg-[#0071e3] hover:bg-[#0077ed] text-white rounded-full shadow-sm',
+    btnSecondary: 'bg-white text-[#1d1d1f] hover:bg-[#f5f5f7] ring-1 ring-black/10',
+    btnSuccess: 'bg-[#34c759] hover:bg-[#30b752] text-white rounded-full shadow-sm',
+    btnDanger: 'bg-[#ff3b30] hover:bg-[#e6352b] text-white rounded-full shadow-sm',
+    text: 'text-[#1d1d1f]',
+    textSecondary: 'text-[#6e6e73]',
+    gradient: 'bg-gradient-to-r from-[#0071e3] to-[#5e5ce6]',
+    border: 'border-black/[0.06]',
+    card: 'bg-white shadow-[0_2px_16px_rgba(0,0,0,0.06)]',
+    accent: 'text-[#0071e3]',
+    backBtn: 'bg-black/[0.05] hover:bg-black/[0.08] text-[#0071e3]',
+    statsBox: 'bg-[#f5f5f7] text-[#1d1d1f] ring-1 ring-black/[0.04]',
+    listHover: 'hover:bg-black/[0.03]',
+    gradientText: 'text-white',
+    sectionHeader: 'bg-white/90 backdrop-blur-xl text-[#1d1d1f]',
+    input: 'border border-black/10 rounded-xl bg-white focus:outline-none focus:border-[#0071e3] focus:ring-4 focus:ring-[#0071e3]/15',
+    navBtn: 'rounded-2xl'
   }
 };
+
+// Lentille bleue du Pokédex (effet verre bombé)
+const PokedexLens = () => (
+  <div className="w-16 h-16 shrink-0 rounded-full border-4 border-white relative bg-[radial-gradient(circle_at_35%_30%,#dbeafe_0%,#60a5fa_32%,#2563eb_72%,#1e3a8a_100%)] shadow-[0_0_0_2px_rgba(0,0,0,0.12),0_6px_18px_rgba(37,99,235,0.45)]">
+    <div className="absolute left-[20%] top-[16%] w-[34%] h-[24%] rounded-full bg-white/70 blur-[1px]" />
+  </div>
+);
+
+// Mini pokéball : pleine si l'oiseau est capturé, contour sinon
+const Pokeball = ({ caught }) => (
+  <svg viewBox="0 0 24 24" width="14" height="14" className="shrink-0" aria-hidden="true">
+    {caught && <path d="M1.5 12a10.5 10.5 0 0 1 21 0z" fill="#ef4444" />}
+    {caught && <path d="M1.5 12a10.5 10.5 0 0 0 21 0z" fill="#fff" />}
+    <circle cx="12" cy="12" r="10.5" fill="none" stroke={caught ? '#1f2937' : 'currentColor'} strokeWidth="2" opacity={caught ? 1 : 0.45} />
+    <path d="M1.5 12h7m7 0h7" stroke={caught ? '#1f2937' : 'currentColor'} strokeWidth="2" opacity={caught ? 1 : 0.45} />
+    <circle cx="12" cy="12" r="3.3" fill={caught ? '#fff' : 'none'} stroke={caught ? '#1f2937' : 'currentColor'} strokeWidth="2" opacity={caught ? 1 : 0.45} />
+  </svg>
+);
+
+// Sélecteur de thème visuel (paramètres et inscription)
+const ThemePicker = ({ value, onChange }) => (
+  <div className="grid grid-cols-2 gap-3">
+    {Object.entries(themes).map(([key, t]) => (
+      <button
+        key={key}
+        type="button"
+        onClick={() => onChange(key)}
+        aria-pressed={value === key}
+        className={`relative text-left rounded-2xl p-3 min-h-[4.5rem] transition active:scale-[0.98] ${t.swatch} ${
+          value === key ? 'ring-4 ring-blue-500 ring-offset-2' : 'hover:scale-[1.02]'
+        }`}
+      >
+        <div className={`font-bold ${t.swatchText}`}>{t.name}</div>
+        <div className={`text-xs opacity-80 leading-snug ${t.swatchText}`}>{t.description}</div>
+        {value === key && (
+          <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-blue-500 text-white text-xs font-bold flex items-center justify-center">✓</span>
+        )}
+      </button>
+    ))}
+  </div>
+);
 
 const BirdPokedex = () => {
   const [birds, setBirds] = useState([]);
@@ -567,13 +669,22 @@ const BirdPokedex = () => {
   const [authError, setAuthError] = useState('');
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [editPhotoIndex, setEditPhotoIndex] = useState(null); // Index de la photo en cours d'édition
-  const [theme, setTheme] = useState('dark');
+  // Thème : celui du compte une fois connecté ; avant connexion, le dernier utilisé sur cet appareil
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem('birdex-theme');
+      return themes[saved] ? saved : 'pokemon';
+    } catch (e) {
+      return 'pokemon';
+    }
+  });
 
   // Synchroniser la classe 'dark' de Tailwind (darkMode: 'class') avec le thème de l'app.
   // Sans ça, les classes dark: suivent le mode sombre du SYSTÈME (media query) et
   // cassent la lisibilité dans les thèmes clairs (ex: pokemon = texte sombre sur fond sombre).
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
+    try { localStorage.setItem('birdex-theme', theme); } catch (e) { /* stockage indisponible */ }
   }, [theme]);
   const [showPassword, setShowPassword] = useState(false); // Pour afficher/masquer le mot de passe
   const [shareToken, setShareToken] = useState(null); // Token de partage
@@ -833,6 +944,7 @@ const BirdPokedex = () => {
   };
 
   const updateTheme = async (newTheme) => {
+    setTheme(newTheme); // appliqué tout de suite, enregistré ensuite
     try {
       await fetch('/api/theme', {
         method: 'POST',
@@ -842,7 +954,6 @@ const BirdPokedex = () => {
         credentials: 'same-origin',
         body: JSON.stringify({ theme: newTheme })
       });
-      setTheme(newTheme);
     } catch (error) {
       console.error('Erreur de mise à jour du thème:', error);
     }
@@ -1102,10 +1213,8 @@ const BirdPokedex = () => {
       const data = await response.json();
       if (response.ok) {
         setUser(data);
-        // Charger le thème de l'utilisateur
-        const userResponse = await fetch('/api/auth/me', { credentials: 'same-origin' });
-        const userData = await userResponse.json();
-        setTheme(userData.theme || 'pokemon');
+        // Enregistrer le thème choisi pendant l'inscription
+        await updateTheme(theme);
         setView('list');
       } else {
         setAuthError(data.error);
@@ -2343,32 +2452,13 @@ const BirdPokedex = () => {
         <div className="max-w-md w-full">
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
             <div className="flex items-center justify-center gap-3 mb-4">
-              <div className="w-16 h-16 bg-blue-400 rounded-full border-4 border-white shadow-lg relative">
-                <div className="absolute inset-2 bg-blue-300 rounded-full"></div>
-                <div className="absolute inset-3 bg-white rounded-full opacity-30"></div>
-              </div>
+              <PokedexLens />
               <div>
-                <h1 className={`text-2xl font-bold ${currentTheme.text}`}>BIRDEX</h1>
+                <h1 className={`text-2xl font-black tracking-wider ${currentTheme.text}`}>BIRDEX</h1>
                 <p className={`${currentTheme.textSecondary} text-sm`}>Version Naturaliste</p>
               </div>
             </div>
 
-            {/* Sélecteur de thème sur la page de connexion */}
-            <div className="mt-4 flex gap-2 justify-center">
-              {Object.keys(themes).map((themeKey) => (
-                <button
-                  key={themeKey}
-                  onClick={() => setTheme(themeKey)}
-                  className={`px-3 py-1 rounded text-xs font-bold transition ${
-                    theme === themeKey
-                      ? 'bg-white bg-opacity-30 text-white'
-                      : 'bg-black bg-opacity-20 text-white opacity-60 hover:opacity-100'
-                  }`}
-                >
-                  {themes[themeKey].name}
-                </button>
-              ))}
-            </div>
           </div>
 
           <div className={`${currentTheme.card} border-4 ${currentTheme.border} p-6`}>
@@ -2409,7 +2499,7 @@ const BirdPokedex = () => {
                     type="text"
                     name="username"
                     required
-                    className="w-full p-2 border-2 border-gray-300 rounded focus:outline-none focus:border-red-500"
+                    className={`w-full p-2.5 transition ${currentTheme.input}`}
                     placeholder="Votre nom d'utilisateur"
                   />
                 </div>
@@ -2420,7 +2510,7 @@ const BirdPokedex = () => {
                       type={showPassword ? "text" : "password"}
                       name="password"
                       required
-                      className="w-full p-2 pr-10 border-2 border-gray-300 rounded focus:outline-none focus:border-red-500"
+                      className={`w-full p-2.5 pr-10 transition ${currentTheme.input}`}
                       placeholder="Votre mot de passe"
                     />
                     <button
@@ -2449,7 +2539,7 @@ const BirdPokedex = () => {
                     name="username"
                     required
                     minLength="3"
-                    className="w-full p-2 border-2 border-gray-300 rounded focus:outline-none focus:border-red-500"
+                    className={`w-full p-2.5 transition ${currentTheme.input}`}
                     placeholder="Minimum 3 caractères"
                   />
                 </div>
@@ -2461,7 +2551,7 @@ const BirdPokedex = () => {
                       name="password"
                       required
                       minLength="6"
-                      className="w-full p-2 pr-10 border-2 border-gray-300 rounded focus:outline-none focus:border-red-500"
+                      className={`w-full p-2.5 pr-10 transition ${currentTheme.input}`}
                       placeholder="Minimum 6 caractères"
                     />
                     <button
@@ -2482,7 +2572,7 @@ const BirdPokedex = () => {
                       name="confirmPassword"
                       required
                       minLength="6"
-                      className="w-full p-2 pr-10 border-2 border-gray-300 rounded focus:outline-none focus:border-red-500"
+                      className={`w-full p-2.5 pr-10 transition ${currentTheme.input}`}
                       placeholder="Retapez votre mot de passe"
                     />
                     <button
@@ -2494,6 +2584,11 @@ const BirdPokedex = () => {
                       {showPassword ? '🙈' : '👁️'}
                     </button>
                   </div>
+                </div>
+                <div>
+                  <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Choisissez votre thème</label>
+                  <ThemePicker value={theme} onChange={setTheme} />
+                  <p className={`text-xs mt-2 ${theme === 'dark' ? 'text-slate-400' : 'text-gray-500'}`}>Modifiable à tout moment dans les paramètres.</p>
                 </div>
                 <button
                   type="submit"
@@ -2518,12 +2613,9 @@ const BirdPokedex = () => {
           <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6 relative`}>
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-3">
-                <div className="w-16 h-16 bg-blue-400 rounded-full border-4 border-white shadow-lg relative">
-                  <div className="absolute inset-2 bg-blue-300 rounded-full"></div>
-                  <div className="absolute inset-3 bg-white rounded-full opacity-30"></div>
-                </div>
+                <PokedexLens />
                 <div>
-                  <h1 className={`text-2xl font-bold ${currentTheme.text}`}>BIRDEX</h1>
+                  <h1 className={`text-2xl font-black tracking-wider ${currentTheme.text}`}>BIRDEX</h1>
                   <p className={`${currentTheme.textSecondary} text-sm`}>Version Naturaliste</p>
                   {user && (
                     <p className={`${currentTheme.accent} text-xs flex items-center gap-1`}>
@@ -2534,9 +2626,9 @@ const BirdPokedex = () => {
               </div>
               <div className="flex flex-col items-end gap-2">
                 <div className="flex gap-2">
-                  <div className="w-3 h-3 bg-red-500 rounded-full"></div>
-                  <div className="w-3 h-3 bg-yellow-400 rounded-full"></div>
-                  <div className="w-3 h-3 bg-green-400 rounded-full"></div>
+                  <div className="w-3 h-3 bg-red-500 rounded-full ring-1 ring-black/20 shadow-[0_0_6px_rgba(239,68,68,0.9)]"></div>
+                  <div className="w-3 h-3 bg-yellow-400 rounded-full ring-1 ring-black/20 shadow-[0_0_6px_rgba(250,204,21,0.9)]"></div>
+                  <div className="w-3 h-3 bg-green-400 rounded-full ring-1 ring-black/20 shadow-[0_0_6px_rgba(74,222,128,0.9)]"></div>
                 </div>
                 {user && (
                   <button
@@ -2550,25 +2642,9 @@ const BirdPokedex = () => {
               </div>
             </div>
 
-            {/* Sélecteur de thème */}
-            <div className="mb-4 flex gap-2 justify-center">
-              {Object.keys(themes).map((themeKey) => (
-                <button
-                  key={themeKey}
-                  onClick={() => updateTheme(themeKey)}
-                  className={`px-3 py-1 rounded text-xs font-bold transition ${
-                    theme === themeKey
-                      ? 'bg-white bg-opacity-30 text-white'
-                      : 'bg-black bg-opacity-20 text-white opacity-60 hover:opacity-100'
-                  }`}
-                >
-                  {themes[themeKey].name}
-                </button>
-              ))}
-            </div>
             
             {/* Statistiques rapides */}
-            <div className="bg-black bg-opacity-30 rounded-lg p-3 flex justify-around text-white">
+            <div className={`mt-4 rounded-2xl p-3 flex justify-around ${currentTheme.statsBox}`}>
               <div className="text-center">
                 <div className="text-2xl font-bold">{discoveredCount}</div>
                 <div className="text-xs opacity-80">Découverts</div>
@@ -2585,24 +2661,24 @@ const BirdPokedex = () => {
           </div>
 
           {/* Navigation */}
-          <div className={`${currentTheme.bgNav} p-2 flex gap-2 relative`}>
+          <div className={`${currentTheme.bgNav} p-2 flex gap-2 relative z-30`}>
             <button
               onClick={() => setView('stats')}
-              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} py-2 px-2 rounded font-bold transition flex items-center justify-center gap-1 text-xs sm:text-sm`}
+              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} ${currentTheme.navBtn} py-2 px-2 font-bold transition active:scale-95 flex items-center justify-center gap-1 text-xs sm:text-sm`}
             >
               <span className="text-2xl">📊</span>
               <span className="hidden sm:inline">STATS</span>
             </button>
             <button
               onClick={() => setView('gallery')}
-              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} py-2 px-2 rounded font-bold transition flex items-center justify-center gap-1 text-xs sm:text-sm`}
+              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} ${currentTheme.navBtn} py-2 px-2 font-bold transition active:scale-95 flex items-center justify-center gap-1 text-xs sm:text-sm`}
             >
               <span className="text-2xl">🖼️</span>
               <span className="hidden sm:inline">GALERIE</span>
             </button>
             <button
               onClick={() => setView('map')}
-              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} py-2 px-2 rounded font-bold transition flex items-center justify-center gap-1 text-xs sm:text-sm`}
+              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} ${currentTheme.navBtn} py-2 px-2 font-bold transition active:scale-95 flex items-center justify-center gap-1 text-xs sm:text-sm`}
             >
               <span className="text-2xl">🗺️</span>
               <span className="hidden sm:inline">CARTE</span>
@@ -2612,7 +2688,7 @@ const BirdPokedex = () => {
             <div className="relative flex-shrink-0">
               <button
                 onClick={() => setShowDropdownMenu(!showDropdownMenu)}
-                className={`${currentTheme.btnSecondary} py-2 px-3 sm:px-4 rounded font-bold transition flex items-center justify-center text-lg`}
+                className={`${currentTheme.btnSecondary} ${currentTheme.navBtn} py-2 px-3 sm:px-4 font-bold transition active:scale-95 flex items-center justify-center text-lg`}
               >
                 ☰
               </button>
@@ -2687,7 +2763,7 @@ const BirdPokedex = () => {
                 <React.Fragment key={bird.number}>
                   {/* En-tête de région */}
                   {showRegionHeader && (
-                    <div className={`sticky top-0 ${currentTheme.gradient} ${currentTheme.text} px-4 py-2 font-bold text-sm border-b-2 ${currentTheme.border} z-10`}>
+                    <div className={`sticky top-0 ${currentTheme.sectionHeader} px-4 py-2 font-bold text-sm border-b ${currentTheme.border} z-10`}>
                       🌍 {bird.regionName}
                     </div>
                   )}
@@ -2699,10 +2775,10 @@ const BirdPokedex = () => {
                       setView('detail');
                     }}
                     className={`flex items-center p-4 border-b-2 ${currentTheme.border} cursor-pointer transition ${
-                      theme === 'dark' ? 'hover:bg-slate-700' : theme === 'white' ? 'hover:bg-blue-50' : 'hover:bg-red-50'
+                      currentTheme.listHover
                     } ${!isDiscovered ? 'opacity-50' : ''}`}
                   >
-                    <div className={`w-16 ${theme === 'dark' ? 'text-slate-400' : 'text-gray-500'} font-bold`}>#{bird.number}</div>
+                    <div className={`w-[4.75rem] shrink-0 flex items-center gap-1.5 ${theme === 'dark' ? 'text-slate-400' : 'text-gray-500'} font-bold tabular-nums`}><Pokeball caught={isDiscovered} />#{bird.number}</div>
                     <div className="flex-1">
                       <div className={`font-bold ${!isDiscovered ? 'text-gray-400' : theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>
                         {bird.nom_francais}
@@ -3242,7 +3318,7 @@ const BirdPokedex = () => {
             {/* Colonne Gauche : Informations de l'oiseau */}
             <div className={`${currentTheme.card} lg:border-r-4 ${currentTheme.border}`}>
             {/* En-tête */}
-            <div className={`${currentTheme.gradient} ${currentTheme.text} p-6`}>
+            <div className={`${currentTheme.gradient} ${currentTheme.gradientText} p-6`}>
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm opacity-80">#{selectedBird.number}</div>
@@ -3409,7 +3485,7 @@ const BirdPokedex = () => {
 
             {/* Colonne Droite : Minimap */}
             <div className={currentTheme.card}>
-              <div className={`${currentTheme.gradient} ${currentTheme.text} p-4`}>
+              <div className={`${currentTheme.gradient} ${currentTheme.gradientText} p-4`}>
                 <h3 className="text-lg font-bold flex items-center gap-2">
                   <MapIcon size={20} /> Carte des observations
                 </h3>
@@ -4076,28 +4152,7 @@ const BirdPokedex = () => {
               <p className="text-sm text-gray-700 dark:text-gray-300 mb-3">
                 Choisissez le thème visuel de l'application
               </p>
-              <div className="grid grid-cols-3 gap-2">
-                {Object.entries(themes).map(([key, themeObj]) => (
-                  <button
-                    key={key}
-                    onClick={() => updateTheme(key)}
-                    className={`py-3 px-4 rounded-lg font-bold transition ${
-                      theme === key
-                        ? 'ring-4 ring-blue-500 scale-105'
-                        : 'hover:scale-105'
-                    }`}
-                    style={{
-                      background: key === 'pokemon' ? '#dc2626' :
-                                 key === 'dark' ? '#334155' :
-                                 '#f5e6d3'
-                    }}
-                  >
-                    <div className={key === 'white' ? 'text-amber-800' : 'text-white'}>
-                      {themeObj.name}
-                    </div>
-                  </button>
-                ))}
-              </div>
+              <ThemePicker value={theme} onChange={updateTheme} />
             </div>
 
             {/* Photo de profil */}
@@ -4436,7 +4491,7 @@ const BirdPokedex = () => {
               <>
                 {/* Statistiques globales */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className={`${currentTheme.gradient} ${currentTheme.text} rounded-lg p-6 text-center`}>
+                  <div className={`${currentTheme.gradient} ${currentTheme.gradientText} rounded-lg p-6 text-center`}>
                     <div className="text-4xl font-bold">{adminStats.total_users}</div>
                     <div className="text-sm opacity-80 mt-2">Utilisateurs</div>
                   </div>
