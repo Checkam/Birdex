@@ -16,6 +16,16 @@ const User = (props) => <span {...props}>👤</span>;
 const LogOut = (props) => <span {...props}>🚪</span>;
 
 // Bouton « Retour » commun à tous les écrans (pastille avec chevron)
+// Date du jour au format AAAA-MM-JJ dans le fuseau de l'utilisateur
+// (toISOString() donne la date UTC : juste après minuit, on obtenait la veille)
+const localISODate = (d = new Date()) => {
+  const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  return z.toISOString().slice(0, 10);
+};
+
+const normalizeSearch = (str) =>
+  (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
 const BackButton = ({ onClick, theme, label = 'Retour' }) => (
   <button
     onClick={onClick}
@@ -663,6 +673,8 @@ const BirdPokedex = () => {
   const [view, setView] = useState('list'); // 'list', 'stats', 'detail', 'capture', 'map', 'auth', 'edit', 'share', 'admin'
   const [selectedBird, setSelectedBird] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [listFilter, setListFilter] = useState('all'); // 'all' | 'seen' | 'unseen'
+  const [listLimit, setListLimit] = useState(120);
   const [user, setUser] = useState(null);
   const [sessionChecked, setSessionChecked] = useState(false); // vérification de session terminée
   const [authMode, setAuthMode] = useState('login'); // 'login' ou 'register'
@@ -706,12 +718,14 @@ const BirdPokedex = () => {
   const [captureData, setCaptureData] = useState({
     photo: null,
     photoPreview: null,
-    date: new Date().toISOString().split('T')[0],
+    date: localISODate(),
     location: '',
     coordinates: null,
     sex: '',
     note: ''
   });
+  const [obsSaving, setObsSaving] = useState(false); // Enregistrement d'une observation en cours
+  const [gpsState, setGpsState] = useState({ status: 'idle', message: '' }); // idle | loading | error
   const [profilePhoto, setProfilePhoto] = useState(null); // Photo de profil choisie
   const [visitCount, setVisitCount] = useState(0); // Visites du profil public
   const [profileListed, setProfileListed] = useState(true); // Visible dans l'annuaire
@@ -1804,24 +1818,30 @@ const BirdPokedex = () => {
     if (file) {
       const reader = new FileReader();
       reader.onloadend = () => {
-        setCaptureData({
-          ...captureData,
+        setCaptureData(prev => ({
+          ...prev,
           photo: file,
           photoPreview: reader.result
-        });
+        }));
       };
       reader.readAsDataURL(file);
     }
+    e.target.value = '';
   };
 
   const handleCapture = async () => {
-    if (!selectedBird || !captureData.photoPreview) return;
+    if (!selectedBird || !captureData.photoPreview || obsSaving) return;
+    setObsSaving(true); // évite un double enregistrement pendant le géocodage
 
     let geoData = { country: '', region: '', city: '' };
 
     // Si des coordonnées GPS sont présentes, faire le géocodage inversé
-    if (captureData.coordinates) {
-      geoData = await reverseGeocode(captureData.coordinates.lat, captureData.coordinates.lng);
+    try {
+      if (captureData.coordinates) {
+        geoData = await reverseGeocode(captureData.coordinates.lat, captureData.coordinates.lng);
+      }
+    } finally {
+      setObsSaving(false);
     }
 
     const newDiscoveries = {
@@ -1851,7 +1871,7 @@ const BirdPokedex = () => {
     setCaptureData({
       photo: null,
       photoPreview: null,
-      date: new Date().toISOString().split('T')[0],
+      date: localISODate(),
       location: '',
       coordinates: null,
       sex: '',
@@ -1861,13 +1881,18 @@ const BirdPokedex = () => {
   };
 
   const handleEditSave = async () => {
-    if (!selectedBird || !captureData.photoPreview || editPhotoIndex === null) return;
+    if (!selectedBird || !captureData.photoPreview || editPhotoIndex === null || obsSaving) return;
+    setObsSaving(true);
 
     let geoData = { country: '', region: '', city: '' };
 
     // Si des coordonnées GPS sont présentes, faire le géocodage inversé
-    if (captureData.coordinates) {
-      geoData = await reverseGeocode(captureData.coordinates.lat, captureData.coordinates.lng);
+    try {
+      if (captureData.coordinates) {
+        geoData = await reverseGeocode(captureData.coordinates.lat, captureData.coordinates.lng);
+      }
+    } finally {
+      setObsSaving(false);
     }
 
     const updatedPhotos = [...discoveries[selectedBird.number].photos];
@@ -1897,7 +1922,7 @@ const BirdPokedex = () => {
     setCaptureData({
       photo: null,
       photoPreview: null,
-      date: new Date().toISOString().split('T')[0],
+      date: localISODate(),
       location: '',
       coordinates: null,
       sex: '',
@@ -1928,7 +1953,7 @@ const BirdPokedex = () => {
     setCaptureData({
       photo: null,
       photoPreview: null,
-      date: new Date().toISOString().split('T')[0],
+      date: localISODate(),
       location: '',
       coordinates: null,
       sex: '',
@@ -1939,26 +1964,116 @@ const BirdPokedex = () => {
   };
 
   const getLocation = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          setCaptureData({
-            ...captureData,
-            coordinates: {
-              lat: position.coords.latitude,
-              lng: position.coords.longitude
-            }
-          });
-        },
-        (error) => console.log('Erreur GPS:', error)
-      );
+    if (!navigator.geolocation) {
+      setGpsState({ status: 'error', message: "La géolocalisation n'est pas disponible sur cet appareil." });
+      return;
     }
+    setGpsState({ status: 'loading', message: '' });
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        // Mise à jour fonctionnelle : la réponse GPS peut arriver après
+        // d'autres saisies (note, sexe...), qu'il ne faut pas écraser.
+        setCaptureData(prev => ({
+          ...prev,
+          coordinates: {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude
+          }
+        }));
+        setGpsState({ status: 'idle', message: '' });
+      },
+      (error) => {
+        console.log('Erreur GPS:', error);
+        const message = error && error.code === 1
+          ? "Accès à la position refusé. Autorisez-le dans les réglages du navigateur, ou choisissez sur la carte."
+          : "Position introuvable pour l'instant. Réessayez ou choisissez sur la carte.";
+        setGpsState({ status: 'error', message });
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+    );
   };
 
-  const filteredBirds = birds.filter(bird =>
-    bird.nom_francais.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    bird.nom_scientifique.toLowerCase().includes(searchTerm.toLowerCase())
+  // Nouveau brouillon quand on commence une observation pour un autre oiseau
+  // (sinon la photo d'un oiseau précédent restait pré-remplie).
+  const captureBirdRef = useRef(null);
+  useEffect(() => {
+    if (view !== 'capture' || !selectedBird) return;
+    if (captureBirdRef.current !== selectedBird.number) {
+      captureBirdRef.current = selectedBird.number;
+      setCaptureData({
+        photo: null,
+        photoPreview: null,
+        date: localISODate(),
+        location: '',
+        coordinates: null,
+        sex: '',
+        note: ''
+      });
+    }
+  }, [view, selectedBird]);
+  useEffect(() => { setGpsState({ status: 'idle', message: '' }); }, [view]);
+
+  // Recherche insensible aux majuscules et aux accents (« mesange » trouve « Mésange »)
+  const searchIndex = useMemo(
+    () => birds.map(b => normalizeSearch(`${b.nom_francais} ${b.nom_scientifique}`)),
+    [birds]
   );
+  const filteredBirds = useMemo(() => {
+    const q = normalizeSearch(searchTerm.trim());
+    return birds.filter((bird, i) => {
+      if (q && !searchIndex[i].includes(q)) return false;
+      if (listFilter === 'seen') return !!discoveries[bird.number];
+      if (listFilter === 'unseen') return !discoveries[bird.number];
+      return true;
+    });
+  }, [birds, searchIndex, searchTerm, listFilter, discoveries]);
+
+  // Rendu progressif de la liste (8 000+ espèces) : on affiche par tranches
+  // au fil du défilement au lieu de tout monter d'un coup.
+  const LIST_PAGE = 120;
+  useEffect(() => { setListLimit(LIST_PAGE); }, [searchTerm, listFilter]);
+  const listSentinelRef = useRef(null);
+  useEffect(() => {
+    const el = listSentinelRef.current;
+    if (view !== 'list' || !el || !('IntersectionObserver' in window)) return;
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting)) setListLimit(l => l + LIST_PAGE);
+    }, { rootMargin: '800px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [view, listLimit, filteredBirds.length]);
+
+  // Position de défilement : on la retrouve en revenant sur la liste,
+  // et chaque autre écran s'ouvre en haut de page.
+  const listScrollRef = useRef(0);
+  useEffect(() => {
+    const onScroll = () => {
+      if (navRef.current.view === 'list') listScrollRef.current = window.scrollY;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  React.useLayoutEffect(() => {
+    // Le navigateur ne doit pas restaurer lui-même le défilement au retour :
+    // les écrans sont rendus par l'app, c'est elle qui s'en charge.
+    if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
+    const y = view === 'list' ? listScrollRef.current : 0;
+    window.scrollTo(0, y);
+    // Seconde passe une fois la mise en page stabilisée (polices, images)
+    const raf = requestAnimationFrame(() => window.scrollTo(0, y));
+    return () => cancelAnimationFrame(raf);
+  }, [view]);
+
+  // Fermer le menu ☰ en touchant ailleurs
+  useEffect(() => {
+    if (!showDropdownMenu) return;
+    const close = (e) => {
+      if (!e.target.closest || !e.target.closest('[data-dropdown-menu]')) setShowDropdownMenu(false);
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [showDropdownMenu]);
+  useEffect(() => { if (view !== 'list') setShowDropdownMenu(false); }, [view]);
 
   const discoveredCount = Object.keys(discoveries).length;
   const totalPhotos = Object.values(discoveries).reduce(
@@ -2472,6 +2587,271 @@ const BirdPokedex = () => {
   }
 
   // Vue Authentification
+  // ---------------------------------------------------------------------------
+  // FORMULAIRE D'OBSERVATION (nouvelle observation et modification)
+  // Un seul formulaire pour les deux écrans : mêmes champs, même ergonomie.
+  // ---------------------------------------------------------------------------
+  const resetCaptureData = () => setCaptureData({
+    photo: null,
+    photoPreview: null,
+    date: localISODate(),
+    location: '',
+    coordinates: null,
+    sex: '',
+    note: ''
+  });
+
+  const renderObservationForm = (mode) => {
+    const isEdit = mode === 'edit';
+    const dark = theme === 'dark';
+    const labelCls = `block text-xs font-bold uppercase tracking-wider mb-2 ${dark ? 'text-slate-300' : 'text-gray-500'}`;
+    const fieldCls = `w-full px-3 py-3 border-2 rounded-xl focus:outline-none transition ${dark
+      ? 'bg-slate-600 border-slate-500 text-slate-100 placeholder-slate-400 focus:border-indigo-400'
+      : 'bg-white border-gray-300 text-gray-900 placeholder-gray-400 focus:border-red-500'}`;
+    const chipIdle = dark
+      ? 'bg-slate-600 text-slate-100 border-slate-500 hover:bg-slate-500'
+      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50';
+    const today = localISODate();
+    const yesterday = localISODate(new Date(Date.now() - 86400000));
+    const coords = captureData.coordinates;
+    const gpsLoading = gpsState.status === 'loading';
+
+    const cancel = () => {
+      goBack('detail');
+      if (isEdit) {
+        setEditPhotoIndex(null);
+        resetCaptureData();
+      }
+    };
+    const save = isEdit ? handleEditSave : handleCapture;
+
+    const photoInput = (
+      <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+    );
+
+    const sexOptions = [
+      ['male', '♂ Mâle', 'bg-blue-500 text-white border-blue-600'],
+      ['female', '♀ Femelle', 'bg-pink-500 text-white border-pink-600'],
+      ['', '? Inconnu', 'bg-gray-500 text-white border-gray-600']
+    ];
+
+    return (
+      <div className={`min-h-screen ${currentTheme.bg} p-4`}>
+        <div className="max-w-2xl mx-auto">
+          <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
+            <BackButton theme={currentTheme} onClick={cancel} />
+            <h2 className={`text-2xl font-bold ${currentTheme.text}`}>
+              {isEdit ? "Modifier l'observation" : 'Nouvelle observation'}
+            </h2>
+            <p className={currentTheme.textSecondary}>
+              <span className="opacity-75 tabular-nums">#{selectedBird.number}</span> · {selectedBird.nom_francais}
+            </p>
+          </div>
+
+          <div className={`${currentTheme.card} border-4 ${currentTheme.border} p-5 space-y-6`}>
+            {/* Photo */}
+            <section>
+              <span className={labelCls}>Photo *</span>
+              {captureData.photoPreview ? (
+                <div className={`relative rounded-xl overflow-hidden ${dark ? 'bg-slate-800' : 'bg-gray-100'}`}>
+                  <img
+                    src={captureData.photoPreview}
+                    alt={`Photo de ${selectedBird.nom_francais}`}
+                    className="w-full max-h-80 object-contain"
+                  />
+                  <div className="absolute bottom-2 right-2 flex gap-2">
+                    <label className="cursor-pointer bg-black/65 hover:bg-black/80 text-white text-sm font-bold px-3 py-2 rounded-full backdrop-blur-sm">
+                      🔄 Changer
+                      {photoInput}
+                    </label>
+                    {!isEdit && (
+                      <button
+                        type="button"
+                        onClick={() => setCaptureData(prev => ({ ...prev, photo: null, photoPreview: null }))}
+                        className="bg-black/65 hover:bg-black/80 text-white text-sm font-bold px-3 py-2 rounded-full backdrop-blur-sm"
+                      >
+                        ✖ Retirer
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <label className={`block cursor-pointer border-2 border-dashed rounded-xl px-6 py-10 text-center transition active:scale-[0.99] ${dark
+                  ? 'border-slate-500 hover:bg-slate-600/50 text-slate-200'
+                  : 'border-gray-300 hover:bg-gray-50 text-gray-700'}`}>
+                  <span className="block text-5xl mb-3">📷</span>
+                  <span className="block font-bold">Touchez pour prendre ou choisir une photo</span>
+                  <span className={`block text-xs mt-1 ${dark ? 'text-slate-400' : 'text-gray-500'}`}>Appareil photo ou galerie</span>
+                  {photoInput}
+                </label>
+              )}
+            </section>
+
+            {/* Date */}
+            <section>
+              <label htmlFor="obs-date" className={labelCls}>Date *</label>
+              <div className="flex gap-2 mb-2">
+                {[["Aujourd'hui", today], ['Hier', yesterday]].map(([label, value]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => setCaptureData(prev => ({ ...prev, date: value }))}
+                    aria-pressed={captureData.date === value}
+                    className={`px-4 py-1.5 rounded-full border-2 text-sm font-bold transition ${captureData.date === value ? currentTheme.btnPrimary + ' border-transparent' : chipIdle}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <input
+                id="obs-date"
+                type="date"
+                max={today}
+                value={captureData.date}
+                onChange={(e) => setCaptureData(prev => ({ ...prev, date: e.target.value }))}
+                className={fieldCls}
+              />
+            </section>
+
+            {/* Lieu */}
+            <section>
+              <label htmlFor="obs-location" className={labelCls}>Lieu</label>
+              <input
+                id="obs-location"
+                type="text"
+                value={captureData.location}
+                onChange={(e) => setCaptureData(prev => ({ ...prev, location: e.target.value }))}
+                placeholder="Nom du lieu (ex : Forêt de Fontainebleau)"
+                className={fieldCls}
+              />
+              <div className="grid grid-cols-2 gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={getLocation}
+                  disabled={gpsLoading}
+                  className="bg-blue-500 hover:bg-blue-600 text-white py-3 px-2 rounded-xl font-bold transition active:scale-[0.98] disabled:opacity-70 flex items-center justify-center gap-2 text-sm sm:text-base"
+                >
+                  {gpsLoading ? '⏳ Localisation…' : '📍 Ma position'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMapPicker(true)}
+                  className="bg-green-500 hover:bg-green-600 text-white py-3 px-2 rounded-xl font-bold transition active:scale-[0.98] flex items-center justify-center gap-2 text-sm sm:text-base"
+                >
+                  🗺️ Sur la carte
+                </button>
+              </div>
+              {gpsState.status === 'error' && (
+                <p role="alert" className={`text-sm mt-2 ${dark ? 'text-rose-300' : 'text-red-600'}`}>{gpsState.message}</p>
+              )}
+              {coords ? (
+                <div className={`mt-2 flex items-center justify-between gap-2 text-sm rounded-xl px-3 py-2 border ${dark
+                  ? 'bg-emerald-900/40 border-emerald-700 text-emerald-200'
+                  : 'bg-green-50 border-green-200 text-green-800'}`}>
+                  <span className="min-w-0">
+                    <span className="font-bold">📍 Position enregistrée</span>{' '}
+                    <span className="text-xs opacity-75 tabular-nums whitespace-nowrap">{coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCaptureData(prev => ({ ...prev, coordinates: null }))}
+                    aria-label="Retirer la position"
+                    title="Retirer la position"
+                    className="w-8 h-8 shrink-0 flex items-center justify-center rounded-full hover:bg-black/10"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ) : gpsState.status !== 'error' && (
+                <p className={`text-xs mt-2 ${dark ? 'text-slate-400' : 'text-gray-500'}`}>
+                  La position place l'observation sur vos cartes.
+                </p>
+              )}
+            </section>
+
+            {showMapPicker && (
+              <MapPicker
+                initialCoords={captureData.coordinates}
+                onLocationSelect={(c) => setCaptureData(prev => ({ ...prev, coordinates: c }))}
+                onClose={() => setShowMapPicker(false)}
+              />
+            )}
+
+            {/* Sexe */}
+            <section>
+              <span className={labelCls}>Sexe</span>
+              <div role="radiogroup" aria-label="Sexe" className="grid grid-cols-3 gap-2">
+                {sexOptions.map(([value, label, activeCls]) => (
+                  <button
+                    key={value || 'unknown'}
+                    type="button"
+                    role="radio"
+                    aria-checked={captureData.sex === value}
+                    onClick={() => setCaptureData(prev => ({ ...prev, sex: value }))}
+                    className={`py-2.5 px-1 rounded-xl border-2 font-semibold whitespace-nowrap transition active:scale-[0.98] ${captureData.sex === value ? activeCls : chipIdle}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Note */}
+            <section>
+              <label htmlFor="obs-note" className={labelCls}>Note</label>
+              <textarea
+                id="obs-note"
+                value={captureData.note}
+                onChange={(e) => setCaptureData(prev => ({ ...prev, note: e.target.value }))}
+                placeholder="Comportement, habitat, particularités..."
+                className={`${fieldCls} resize-none`}
+                rows="3"
+              />
+            </section>
+
+            {isEdit && (
+              <button
+                type="button"
+                onClick={handleDeletePhoto}
+                className={`w-full py-3 rounded-xl font-bold border-2 transition ${dark
+                  ? 'border-rose-500/60 text-rose-300 hover:bg-rose-500/10'
+                  : 'border-red-300 text-red-600 hover:bg-red-50'}`}
+              >
+                🗑️ Supprimer cette observation
+              </button>
+            )}
+
+            {/* Actions : restent visibles en bas de l'écran */}
+            <div className={`sticky bottom-0 z-20 -mx-5 -mb-5 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t-2 ${currentTheme.border} ${currentTheme.card} shadow-[0_-4px_12px_rgba(0,0,0,0.08)]`}>
+              {!captureData.photoPreview && (
+                <p className={`text-xs text-center mb-2 ${dark ? 'text-slate-400' : 'text-gray-500'}`}>
+                  Ajoutez une photo pour pouvoir enregistrer
+                </p>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={cancel}
+                  className={`flex-1 ${currentTheme.btnSecondary} py-3 rounded-xl font-bold transition`}
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  onClick={save}
+                  disabled={!captureData.photoPreview || obsSaving}
+                  className={`flex-[2] ${currentTheme.btnSuccess} py-3 rounded-xl font-bold transition active:scale-[0.98] disabled:bg-gray-300 disabled:text-white disabled:cursor-not-allowed`}
+                >
+                  {obsSaving ? 'Enregistrement…' : '✓ Enregistrer'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   if (view === 'auth') {
     return (
       <div className={`min-h-screen ${currentTheme.bg} p-4 flex items-center justify-center`}>
@@ -2656,15 +3036,6 @@ const BirdPokedex = () => {
                   <div className="w-3 h-3 bg-yellow-400 rounded-full ring-1 ring-black/20 shadow-[0_0_6px_rgba(250,204,21,0.9)]"></div>
                   <div className="w-3 h-3 bg-green-400 rounded-full ring-1 ring-black/20 shadow-[0_0_6px_rgba(74,222,128,0.9)]"></div>
                 </div>
-                {user && (
-                  <button
-                    onClick={handleLogout}
-                    className={`${currentTheme.text} text-xs ${currentTheme.textSecondary} transition flex items-center gap-1`}
-                    title="Se déconnecter"
-                  >
-                    <LogOut size={14} /> Déconnexion
-                  </button>
-                )}
               </div>
             </div>
 
@@ -2690,37 +3061,40 @@ const BirdPokedex = () => {
           <div className={`${currentTheme.bgNav} p-2 flex gap-2 relative z-30`}>
             <button
               onClick={() => setView('stats')}
-              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} ${currentTheme.navBtn} py-2 px-2 font-bold transition active:scale-95 flex items-center justify-center gap-1 text-xs sm:text-sm`}
+              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} ${currentTheme.navBtn} py-1.5 px-1 font-bold transition active:scale-95 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-xs sm:text-sm`}
             >
-              <span className="text-2xl">📊</span>
-              <span className="hidden sm:inline">STATS</span>
+              <span className="text-xl sm:text-2xl leading-none">📊</span>
+              <span className="text-[11px] sm:text-sm leading-tight">Stats</span>
             </button>
             <button
               onClick={() => setView('gallery')}
-              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} ${currentTheme.navBtn} py-2 px-2 font-bold transition active:scale-95 flex items-center justify-center gap-1 text-xs sm:text-sm`}
+              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} ${currentTheme.navBtn} py-1.5 px-1 font-bold transition active:scale-95 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-xs sm:text-sm`}
             >
-              <span className="text-2xl">🖼️</span>
-              <span className="hidden sm:inline">GALERIE</span>
+              <span className="text-xl sm:text-2xl leading-none">🖼️</span>
+              <span className="text-[11px] sm:text-sm leading-tight">Galerie</span>
             </button>
             <button
               onClick={() => setView('map')}
-              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} ${currentTheme.navBtn} py-2 px-2 font-bold transition active:scale-95 flex items-center justify-center gap-1 text-xs sm:text-sm`}
+              className={`flex-1 min-w-0 ${currentTheme.btnSecondary} ${currentTheme.navBtn} py-1.5 px-1 font-bold transition active:scale-95 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-xs sm:text-sm`}
             >
-              <span className="text-2xl">🗺️</span>
-              <span className="hidden sm:inline">CARTE</span>
+              <span className="text-xl sm:text-2xl leading-none">🗺️</span>
+              <span className="text-[11px] sm:text-sm leading-tight">Carte</span>
             </button>
 
             {/* Menu déroulant */}
-            <div className="relative flex-shrink-0">
+            <div className="relative flex-shrink-0" data-dropdown-menu>
               <button
                 onClick={() => setShowDropdownMenu(!showDropdownMenu)}
-                className={`${currentTheme.btnSecondary} ${currentTheme.navBtn} py-2 px-3 sm:px-4 font-bold transition active:scale-95 flex items-center justify-center text-lg`}
+                aria-label="Menu"
+                aria-expanded={showDropdownMenu}
+                className={`${currentTheme.btnSecondary} ${currentTheme.navBtn} h-full py-1.5 px-3 sm:px-4 font-bold transition active:scale-95 flex flex-col items-center justify-center gap-0.5`}
               >
-                ☰
+                <span className="text-xl leading-none">☰</span>
+                <span className="text-[11px] sm:text-sm leading-tight">Menu</span>
               </button>
 
               {showDropdownMenu && (
-                <div className={`absolute right-0 top-12 ${theme === 'dark' ? 'bg-slate-700' : 'bg-white'} border-2 ${currentTheme.border} rounded-lg shadow-xl z-50 min-w-[150px]`}>
+                <div className={`absolute right-0 top-12 ${theme === 'dark' ? 'bg-slate-700' : 'bg-white'} border-2 ${currentTheme.border} rounded-lg shadow-xl z-50 min-w-[180px]`}>
                   <a
                     href="/profiles"
                     target="_blank"
@@ -2753,9 +3127,20 @@ const BirdPokedex = () => {
                         setView('admin');
                         setShowDropdownMenu(false);
                       }}
-                      className={`w-full text-left px-4 py-3 ${theme === 'dark' ? 'hover:bg-slate-600 text-slate-100' : 'hover:bg-gray-100 text-gray-800'} transition font-bold rounded-b-lg`}
+                      className={`w-full text-left px-4 py-3 ${theme === 'dark' ? 'hover:bg-slate-600 text-slate-100' : 'hover:bg-gray-100 text-gray-800'} transition font-bold border-b ${currentTheme.border}`}
                     >
                       👤 Admin
+                    </button>
+                  )}
+                  {user && (
+                    <button
+                      onClick={() => {
+                        setShowDropdownMenu(false);
+                        handleLogout();
+                      }}
+                      className={`w-full text-left px-4 py-3 ${theme === 'dark' ? 'hover:bg-slate-600 text-rose-300' : 'hover:bg-red-50 text-red-600'} transition font-bold rounded-b-lg`}
+                    >
+                      🚪 Déconnexion
                     </button>
                   )}
                 </div>
@@ -2763,25 +3148,81 @@ const BirdPokedex = () => {
             </div>
           </div>
 
-          {/* Barre de recherche */}
-          <div className={`${currentTheme.card} p-4 border-4 ${currentTheme.border}`}>
+          {/* Barre de recherche + filtres (reste visible pendant le défilement) */}
+          <div className={`${currentTheme.card} p-3 border-4 ${currentTheme.border} sticky top-0 z-20`}>
             <div className="relative">
-              <Search className="absolute left-3 top-3 text-gray-400" size={20} />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={20} />
               <input
-                type="text"
+                type="search"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
                 placeholder="Rechercher un oiseau..."
+                aria-label="Rechercher un oiseau"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className={`w-full pl-10 pr-4 py-2 border-2 ${currentTheme.border} rounded-lg focus:outline-none focus:border-blue-500 ${
+                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                className={`w-full pl-10 pr-10 py-2 border-2 ${currentTheme.border} rounded-lg focus:outline-none focus:border-blue-500 [&::-webkit-search-cancel-button]:hidden ${
                   theme === 'dark' ? 'bg-gray-700 text-white' : 'bg-white text-gray-900'
                 }`}
               />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  aria-label="Effacer la recherche"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-600 text-lg"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2 mt-2">
+              {[
+                ['all', 'Tous', birds.length],
+                ['seen', 'Vus', discoveredCount],
+                ['unseen', 'Pas vus', Math.max(0, birds.length - discoveredCount)]
+              ].map(([key, label, count]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setListFilter(key)}
+                  aria-pressed={listFilter === key}
+                  className={`flex-1 min-w-0 px-2 py-1.5 rounded-full text-xs sm:text-sm font-bold transition active:scale-95 ${
+                    listFilter === key
+                      ? currentTheme.btnPrimary
+                      : theme === 'dark' ? 'bg-slate-600 text-slate-200' : 'bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  {label} <span className="opacity-75 font-normal tabular-nums">{count}</span>
+                </button>
+              ))}
             </div>
           </div>
 
           {/* Liste des oiseaux */}
-          <div className={`${currentTheme.card} border-4 ${currentTheme.border} max-h-[500px] overflow-y-auto`}>
-            {filteredBirds.map((bird, idx) => {
+          <div className={`${currentTheme.card} border-4 border-t-0 ${currentTheme.border} rounded-b-3xl overflow-hidden`}>
+            {filteredBirds.length === 0 && (
+              <div className={`p-8 text-center ${theme === 'dark' ? 'text-slate-300' : 'text-gray-500'}`}>
+                <div className="text-4xl mb-2">🔎</div>
+                <p className="font-bold">Aucun oiseau trouvé</p>
+                <p className="text-sm mt-1">
+                  {listFilter === 'seen' && !searchTerm
+                    ? "Vous n'avez encore découvert aucun oiseau."
+                    : 'Essayez un autre nom ou un autre filtre.'}
+                </p>
+                {(searchTerm || listFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => { setSearchTerm(''); setListFilter('all'); }}
+                    className={`mt-4 px-4 py-2 rounded-lg font-bold ${currentTheme.btnPrimary}`}
+                  >
+                    Tout afficher
+                  </button>
+                )}
+              </div>
+            )}
+            {filteredBirds.slice(0, listLimit).map((bird, idx) => {
               const isDiscovered = discoveries[bird.number];
               const showRegionHeader = idx === 0 || bird.regionName !== filteredBirds[idx - 1].regionName;
 
@@ -2789,7 +3230,7 @@ const BirdPokedex = () => {
                 <React.Fragment key={bird.number}>
                   {/* En-tête de région */}
                   {showRegionHeader && (
-                    <div className={`sticky top-0 ${currentTheme.sectionHeader} px-4 py-2 font-bold text-sm border-b ${currentTheme.border} z-10`}>
+                    <div className={`${currentTheme.sectionHeader} px-4 py-2 font-bold text-sm border-b ${currentTheme.border}`}>
                       🌍 {bird.regionName}
                     </div>
                   )}
@@ -2823,6 +3264,17 @@ const BirdPokedex = () => {
                 </React.Fragment>
               );
             })}
+            {filteredBirds.length > listLimit && (
+              <div ref={listSentinelRef} className="p-4 text-center">
+                <button
+                  type="button"
+                  onClick={() => setListLimit(l => l + LIST_PAGE)}
+                  className={`text-sm font-bold ${theme === 'dark' ? 'text-slate-300' : 'text-gray-500'}`}
+                >
+                  Afficher plus ({filteredBirds.length - listLimit} restants)
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -3340,7 +3792,7 @@ const BirdPokedex = () => {
           </div>
 
           {/* Layout Split Screen : Info à gauche, Carte à droite */}
-          <div className={`grid grid-cols-1 lg:grid-cols-2 gap-0 ${currentTheme.card} border-4 ${currentTheme.border}`}>
+          <div className={`grid grid-cols-1 ${isDiscovered ? 'lg:grid-cols-2' : ''} gap-0 ${currentTheme.card} border-4 ${currentTheme.border}`}>
             {/* Colonne Gauche : Informations de l'oiseau */}
             <div className={`${currentTheme.card} lg:border-r-4 ${currentTheme.border}`}>
             {/* En-tête */}
@@ -3482,11 +3934,11 @@ const BirdPokedex = () => {
                   </div>
                 </div>
 
-                {/* Bouton capture */}
-                <div className={`p-4 border-t-2 ${currentTheme.border}`}>
+                {/* Bouton capture : reste accessible en bas de l'écran */}
+                <div className={`sticky bottom-0 z-20 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t-2 ${currentTheme.border} ${currentTheme.card} shadow-[0_-4px_12px_rgba(0,0,0,0.08)]`}>
                   <button
                     onClick={() => setView('capture')}
-                    className={`w-full ${currentTheme.btnSuccess} py-3 rounded-lg font-bold transition flex items-center justify-center gap-2`}
+                    className={`w-full ${currentTheme.btnSuccess} py-3 rounded-lg font-bold transition active:scale-[0.98] flex items-center justify-center gap-2`}
                   >
                     <Camera size={20} />
                     Nouvelle observation
@@ -3511,7 +3963,8 @@ const BirdPokedex = () => {
             )}
             </div>
 
-            {/* Colonne Droite : Minimap */}
+            {/* Colonne Droite : Minimap (inutile tant que l'oiseau n'est pas vu) */}
+            {isDiscovered && (
             <div className={currentTheme.card}>
               <div className={`${currentTheme.gradient} ${currentTheme.gradientText} p-4`}>
                 <h3 className="text-lg font-bold flex items-center gap-2">
@@ -3521,7 +3974,7 @@ const BirdPokedex = () => {
               </div>
 
               {birdObservations.length > 0 ? (
-                <div style={{ height: '600px', width: '100%', overflow: 'hidden' }}>
+                <div className="h-[360px] lg:h-[600px] w-full overflow-hidden">
                   <LeafletMap
                     observations={birdObservations}
                     onMarkerClick={(obs) => {
@@ -3531,7 +3984,7 @@ const BirdPokedex = () => {
                   />
                 </div>
               ) : (
-                <div className="p-12 text-center" style={{ minHeight: '600px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+                <div className="p-8 text-center flex flex-col items-center justify-center lg:min-h-[600px]">
                   <MapPin size={48} className="mb-4 text-gray-400" />
                   <p className="text-gray-500">
                     Aucune observation géolocalisée pour cet oiseau.
@@ -3542,6 +3995,7 @@ const BirdPokedex = () => {
                 </div>
               )}
             </div>
+            )}
           </div>
         </div>
       </div>
@@ -3576,376 +4030,12 @@ const BirdPokedex = () => {
 
   // Vue Capture
   if (view === 'capture' && selectedBird) {
-    return (
-      <div className={`min-h-screen ${currentTheme.bg} p-4`}>
-        <div className="max-w-2xl mx-auto">
-          <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <BackButton theme={currentTheme} onClick={() => goBack('detail')} />
-            <h2 className={`text-2xl font-bold ${currentTheme.text}`}>Nouvelle observation</h2>
-            <p className={currentTheme.textSecondary}>{selectedBird.nom_francais}</p>
-          </div>
-
-          <div className={`${currentTheme.card} border-4 ${currentTheme.border} p-6 space-y-4`}>
-            {/* Upload photo */}
-            <div>
-              <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Photo *</label>
-              <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center">
-                {captureData.photoPreview ? (
-                  <div className="relative">
-                    <img
-                      src={captureData.photoPreview}
-                      alt="Preview"
-                      className="max-h-64 mx-auto rounded"
-                    />
-                    <button
-                      onClick={() => setCaptureData({...captureData, photo: null, photoPreview: null})}
-                      className="absolute top-2 right-2 bg-red-500 text-white p-2 rounded-full hover:bg-red-600"
-                    >
-                      <X size={20} />
-                    </button>
-                  </div>
-                ) : (
-                  <label className="cursor-pointer">
-                    <Camera size={48} className={`mx-auto mb-2 ${theme === 'dark' ? 'text-slate-400' : 'text-gray-400'}`} />
-                    <div className={theme === 'dark' ? 'text-slate-300' : 'text-gray-600'}>Cliquez pour ajouter une photo</div>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handlePhotoUpload}
-                      className="hidden"
-                    />
-                  </label>
-                )}
-              </div>
-            </div>
-
-            {/* Date */}
-            <div>
-              <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Date *</label>
-              <input
-                type="date"
-                value={captureData.date}
-                onChange={(e) => setCaptureData({...captureData, date: e.target.value})}
-                className={`w-full p-2 border-2 rounded ${theme === 'dark' ? 'bg-slate-600 border-slate-500 text-slate-100' : 'bg-white border-gray-300 text-gray-900'}`}
-              />
-            </div>
-
-            {/* Lieu */}
-            <div>
-              <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Lieu</label>
-              <div className="flex gap-2 mb-2">
-                <input
-                  type="text"
-                  value={captureData.location}
-                  onChange={(e) => setCaptureData({...captureData, location: e.target.value})}
-                  placeholder="Ex: Forêt de Fontainebleau"
-                  className={`flex-1 p-2 border-2 rounded ${theme === 'dark' ? 'bg-slate-600 border-slate-500 text-slate-100 placeholder-slate-400' : 'bg-white border-gray-300 text-gray-900'}`}
-                />
-                <button
-                  onClick={getLocation}
-                  className="bg-blue-500 text-white px-4 rounded hover:bg-blue-600 transition"
-                  title="Utiliser ma position GPS"
-                >
-                  <MapPin size={20} />
-                </button>
-              </div>
-              <button
-                onClick={() => setShowMapPicker(true)}
-                className="w-full bg-green-500 text-white py-2 px-4 rounded hover:bg-green-600 transition flex items-center justify-center gap-2"
-              >
-                <MapIcon size={18} />
-                Sélectionner sur la carte
-              </button>
-              {captureData.coordinates && (
-                <div className="text-xs text-gray-500 mt-2 bg-green-50 p-2 rounded border border-green-200">
-                  <span className="font-semibold">📍 Position enregistrée:</span> {captureData.coordinates.lat.toFixed(6)}, {captureData.coordinates.lng.toFixed(6)}
-                </div>
-              )}
-            </div>
-
-            {/* Modal de sélection de carte */}
-            {showMapPicker && (
-              <MapPicker
-                initialCoords={captureData.coordinates}
-                onLocationSelect={(coords) => {
-                  setCaptureData({...captureData, coordinates: coords});
-                }}
-                onClose={() => setShowMapPicker(false)}
-              />
-            )}
-
-            {/* Sexe */}
-            <div>
-              <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Sexe</label>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setCaptureData({...captureData, sex: 'male'})}
-                  className={`flex-1 py-2 px-4 rounded border-2 font-semibold transition ${
-                    captureData.sex === 'male'
-                      ? 'bg-blue-500 text-white border-blue-600'
-                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                  }`}
-                >
-                  ♂ Mâle
-                </button>
-                <button
-                  onClick={() => setCaptureData({...captureData, sex: 'female'})}
-                  className={`flex-1 py-2 px-4 rounded border-2 font-semibold transition ${
-                    captureData.sex === 'female'
-                      ? 'bg-pink-500 text-white border-pink-600'
-                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                  }`}
-                >
-                  ♀ Femelle
-                </button>
-                <button
-                  onClick={() => setCaptureData({...captureData, sex: ''})}
-                  className={`flex-1 py-2 px-4 rounded border-2 font-semibold transition ${
-                    captureData.sex === ''
-                      ? 'bg-gray-500 text-white border-gray-600'
-                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                  }`}
-                >
-                  ? Inconnu
-                </button>
-              </div>
-            </div>
-
-            {/* Note */}
-            <div>
-              <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Note / Observation</label>
-              <textarea
-                value={captureData.note}
-                onChange={(e) => setCaptureData({...captureData, note: e.target.value})}
-                placeholder="Ajoutez des observations sur cette photo (comportement, particularités...)"
-                className={`w-full p-2 border-2 rounded resize-none focus:outline-none ${theme === 'dark' ? 'bg-slate-600 border-slate-500 text-slate-100 placeholder-slate-400 focus:border-indigo-500' : 'bg-white border-gray-300 text-gray-900 focus:border-red-500'}`}
-                rows="3"
-              />
-            </div>
-
-            {/* Boutons */}
-            <div className="flex gap-2 pt-4">
-              <button
-                onClick={() => goBack('detail')}
-                className={`flex-1 ${currentTheme.btnSecondary} py-3 rounded-lg font-bold transition`}
-              >
-                Annuler
-              </button>
-              <button
-                onClick={handleCapture}
-                disabled={!captureData.photoPreview}
-                className={`flex-1 ${currentTheme.btnSuccess} py-3 rounded-lg font-bold transition disabled:bg-gray-300 disabled:cursor-not-allowed`}
-              >
-                Enregistrer
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+    return renderObservationForm('capture');
   }
 
   // Vue Édition
   if (view === 'edit' && selectedBird && editPhotoIndex !== null) {
-    return (
-      <div className={`min-h-screen ${currentTheme.bg} p-4`}>
-        <div className="max-w-2xl mx-auto">
-          <div className={`${currentTheme.bgHeader} rounded-t-3xl p-6`}>
-            <BackButton theme={currentTheme} onClick={() => {
-                goBack('detail');
-                setEditPhotoIndex(null);
-                setCaptureData({
-                  photo: null,
-                  photoPreview: null,
-                  date: new Date().toISOString().split('T')[0],
-                  location: '',
-                  coordinates: null,
-                  sex: '',
-                  note: ''
-                });
-              }} />
-            <h2 className={`text-2xl font-bold ${currentTheme.text}`}>Modifier l'observation</h2>
-            <p className={currentTheme.textSecondary}>{selectedBird.nom_francais}</p>
-          </div>
-
-          <div className={`${currentTheme.card} border-4 ${currentTheme.border} p-6 space-y-4`}>
-            {/* Upload photo */}
-            <div>
-              <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Photo *</label>
-              <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center">
-                {captureData.photoPreview ? (
-                  <div className="relative">
-                    <img
-                      src={captureData.photoPreview}
-                      alt="Preview"
-                      className="max-h-64 mx-auto rounded"
-                    />
-                    <button
-                      onClick={() => setCaptureData({...captureData, photo: null, photoPreview: null})}
-                      className="absolute top-2 right-2 bg-red-500 text-white p-2 rounded-full hover:bg-red-600"
-                    >
-                      <X size={20} />
-                    </button>
-                  </div>
-                ) : (
-                  <label className="cursor-pointer">
-                    <Camera size={48} className="mx-auto mb-2 text-gray-400" />
-                    <div className="text-gray-600">Cliquez pour changer la photo</div>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handlePhotoUpload}
-                      className="hidden"
-                    />
-                  </label>
-                )}
-              </div>
-            </div>
-
-            {/* Date */}
-            <div>
-              <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Date *</label>
-              <input
-                type="date"
-                value={captureData.date}
-                onChange={(e) => setCaptureData({...captureData, date: e.target.value})}
-                className={`w-full p-2 border-2 rounded ${theme === 'dark' ? 'bg-slate-600 border-slate-500 text-slate-100' : 'bg-white border-gray-300 text-gray-900'}`}
-              />
-            </div>
-
-            {/* Lieu */}
-            <div>
-              <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Lieu</label>
-              <div className="flex gap-2 mb-2">
-                <input
-                  type="text"
-                  value={captureData.location}
-                  onChange={(e) => setCaptureData({...captureData, location: e.target.value})}
-                  placeholder="Ex: Forêt de Fontainebleau"
-                  className={`flex-1 p-2 border-2 rounded ${theme === 'dark' ? 'bg-slate-600 border-slate-500 text-slate-100 placeholder-slate-400' : 'bg-white border-gray-300 text-gray-900'}`}
-                />
-                <button
-                  onClick={getLocation}
-                  className="bg-blue-500 text-white px-4 rounded hover:bg-blue-600 transition"
-                  title="Utiliser ma position GPS"
-                >
-                  <MapPin size={20} />
-                </button>
-              </div>
-              <button
-                onClick={() => setShowMapPicker(true)}
-                className="w-full bg-green-500 text-white py-2 px-4 rounded hover:bg-green-600 transition flex items-center justify-center gap-2"
-              >
-                <MapIcon size={18} />
-                Sélectionner sur la carte
-              </button>
-              {captureData.coordinates && (
-                <div className="text-xs text-gray-500 mt-2 bg-green-50 p-2 rounded border border-green-200">
-                  <span className="font-semibold">📍 Position enregistrée:</span> {captureData.coordinates.lat.toFixed(6)}, {captureData.coordinates.lng.toFixed(6)}
-                </div>
-              )}
-            </div>
-
-            {/* Modal de sélection de carte */}
-            {showMapPicker && (
-              <MapPicker
-                initialCoords={captureData.coordinates}
-                onLocationSelect={(coords) => {
-                  setCaptureData({...captureData, coordinates: coords});
-                }}
-                onClose={() => setShowMapPicker(false)}
-              />
-            )}
-
-            {/* Sexe */}
-            <div>
-              <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Sexe</label>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setCaptureData({...captureData, sex: 'male'})}
-                  className={`flex-1 py-2 px-4 rounded border-2 font-semibold transition ${
-                    captureData.sex === 'male'
-                      ? 'bg-blue-500 text-white border-blue-600'
-                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                  }`}
-                >
-                  ♂ Mâle
-                </button>
-                <button
-                  onClick={() => setCaptureData({...captureData, sex: 'female'})}
-                  className={`flex-1 py-2 px-4 rounded border-2 font-semibold transition ${
-                    captureData.sex === 'female'
-                      ? 'bg-pink-500 text-white border-pink-600'
-                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                  }`}
-                >
-                  ♀ Femelle
-                </button>
-                <button
-                  onClick={() => setCaptureData({...captureData, sex: ''})}
-                  className={`flex-1 py-2 px-4 rounded border-2 font-semibold transition ${
-                    captureData.sex === ''
-                      ? 'bg-gray-500 text-white border-gray-600'
-                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
-                  }`}
-                >
-                  ? Inconnu
-                </button>
-              </div>
-            </div>
-
-            {/* Note */}
-            <div>
-              <label className={`block font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>Note / Observation</label>
-              <textarea
-                value={captureData.note}
-                onChange={(e) => setCaptureData({...captureData, note: e.target.value})}
-                placeholder="Ajoutez des observations sur cette photo (comportement, particularités...)"
-                className={`w-full p-2 border-2 rounded resize-none focus:outline-none ${theme === 'dark' ? 'bg-slate-600 border-slate-500 text-slate-100 placeholder-slate-400 focus:border-indigo-500' : 'bg-white border-gray-300 text-gray-900 focus:border-red-500'}`}
-                rows="3"
-              />
-            </div>
-
-            {/* Boutons */}
-            <div className="space-y-2 pt-4">
-              <div className="flex gap-2">
-                <button
-                  onClick={() => {
-                    goBack('detail');
-                    setEditPhotoIndex(null);
-                    setCaptureData({
-                      photo: null,
-                      photoPreview: null,
-                      date: new Date().toISOString().split('T')[0],
-                      location: '',
-                      coordinates: null,
-                      sex: '',
-                      note: ''
-                    });
-                  }}
-                  className={`flex-1 ${currentTheme.btnSecondary} py-3 rounded-lg font-bold transition`}
-                >
-                  Annuler
-                </button>
-                <button
-                  onClick={handleEditSave}
-                  disabled={!captureData.photoPreview}
-                  className={`flex-1 ${currentTheme.btnSuccess} py-3 rounded-lg font-bold transition disabled:bg-gray-300 disabled:cursor-not-allowed`}
-                >
-                  💾 Enregistrer
-                </button>
-              </div>
-              <button
-                onClick={handleDeletePhoto}
-                className={`w-full ${currentTheme.btnDanger} py-3 rounded-lg font-bold transition`}
-              >
-                🗑️ Supprimer cette observation
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+    return renderObservationForm('edit');
   }
 
   // Vue Minimap Globale
