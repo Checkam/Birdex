@@ -1,17 +1,8 @@
-# Core Framework
+# Dépendances de l'application (image Docker et venv)
 Flask==3.0.3
-
-# Security
 flask-cors==6.0.1
 bleach==6.2.0
-
-# Performance & Caching
 Flask-Caching==2.3.1
-
-# Image Processing
 Pillow>=10.0.0
-
-# Database & Forms (optional/unused)
-Flask-SocketIO==5.5.1
-Flask-SQLAlchemy==3.1.1
-Flask-WTF==1.2.2
+# Serveur WSGI de production (Docker)
+gunicorn==23.0.0

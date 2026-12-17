@@ -1,14 +1,17 @@
-from flask import Flask, jsonify, request, render_template, session, make_response, send_from_directory
+from flask import Flask, jsonify, request, render_template, session, make_response, send_from_directory, send_file, abort
 import json
 import sqlite3
 import hashlib
+import hmac
 import gzip
 import secrets
 import uuid
 import os
 import io
 import base64
-from PIL import Image
+from PIL import Image, ImageOps
+from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.middleware.proxy_fix import ProxyFix
 from functools import lru_cache, wraps
 from flask_caching import Cache
 import time
@@ -31,8 +34,29 @@ app = Flask(__name__,
             static_folder=os.path.join(basedir, 'static'),
             template_folder=os.path.join(basedir, 'templates'))
 
+# ----------------------------------------------------------------------------
+# Emplacements des données (configurables par variables d'environnement).
+# Par défaut tout reste à côté de app.py : le lancement historique
+# (screen + python3 app.py) continue de fonctionner sans rien changer.
+# En Docker, BIRDEX_DATA_DIR pointe vers le volume de données (/data).
+# ----------------------------------------------------------------------------
+DATA_DIR = os.environ.get('BIRDEX_DATA_DIR', basedir)
+DB_PATH = os.environ.get('BIRDEX_DB_PATH', os.path.join(DATA_DIR, 'ornithedex_v2.db'))
+SECRET_KEY_FILE = os.environ.get('BIRDEX_SECRET_KEY_FILE', os.path.join(DATA_DIR, '.secret_key'))
+PHOTO_DIR = os.environ.get('BIRDEX_PHOTO_DIR', os.path.join(DATA_DIR, 'photos'))
+# Préfixe de la location nginx "internal" qui sert PHOTO_DIR (X-Accel-Redirect).
+# Vide = Flask envoie lui-même le fichier (instance de test sans nginx).
+X_ACCEL_PREFIX = os.environ.get('BIRDEX_X_ACCEL_PREFIX', '').rstrip('/')
+# Copie de sécurité des nouvelles photos dans la base (base64), pour pouvoir
+# revenir à l'ancienne version sans perdre de photo. À désactiver (0) une fois
+# la migration validée, pour que la base cesse de grossir.
+PHOTO_DB_COPY = os.environ.get('BIRDEX_PHOTO_DB_COPY', '1') == '1'
+
+# Derrière nginx : faire confiance à X-Forwarded-Proto/For (HTTPS, IP réelle).
+if os.environ.get('BIRDEX_TRUST_PROXY') == '1':
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
 # Utiliser une clé secrète persistante (stockée dans un fichier)
-SECRET_KEY_FILE = os.path.join(basedir, '.secret_key')
 if os.path.exists(SECRET_KEY_FILE):
     with open(SECRET_KEY_FILE, 'r') as f:
         app.secret_key = f.read().strip()
@@ -46,7 +70,7 @@ else:
 # IMPORTANT: None pour SameSite permet aux cookies de fonctionner en mode PWA
 app.config['SESSION_COOKIE_SECURE'] = True  # HTTPS activé via Nginx
 app.config['SESSION_COOKIE_HTTPONLY'] = True  # Sécurité contre XSS
-app.config['SESSION_COOKIE_SAMESITE'] = None  # None pour PWA (au lieu de 'Lax')
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'  # ajusté par requête, voir adjust_session_cookie_security
 app.config['PERMANENT_SESSION_LIFETIME'] = 2592000  # 30 jours en secondes
 
 # Augmenter la limite de taille pour les POST avec images
@@ -92,8 +116,6 @@ def login_delay(seconds=2):
         return decorated_function
     return decorator
 
-# Chemin de la base de données
-DB_PATH = os.path.join(basedir, 'ornithedex_v2.db')
 
 # ============================================================================
 # NOUVEAU MODÈLE DE BASE DE DONNÉES (avec toutes les migrations intégrées)
@@ -192,7 +214,7 @@ def init_db():
         generated = not admin_password
         if generated:
             admin_password = secrets.token_urlsafe(12)
-        admin_password_hash = hashlib.sha256(admin_password.encode()).hexdigest()
+        admin_password_hash = generate_password_hash(admin_password)
         c.execute("""
             INSERT INTO users (username, password_hash, is_admin)
             VALUES (?, ?, 1)
@@ -290,9 +312,12 @@ def adjust_session_cookie_security():
     En HTTPS (production via Nginx) : cookie Secure + SameSite=None (PWA).
     En HTTP (docker local / test) : cookie non-secure + SameSite=Lax,
     sinon le navigateur ne renvoie pas le cookie au rechargement -> déconnexion."""
+    # SameSite=Lax dans les deux cas : c'est ce que la prod utilisait de fait
+    # (nginx sans ProxyFix -> request.is_secure faux) et cela protège l'API
+    # JSON contre le CSRF. La PWA est same-origin, Lax lui suffit.
     if request.is_secure:
         app.config['SESSION_COOKIE_SECURE'] = True
-        app.config['SESSION_COOKIE_SAMESITE'] = None
+        app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
     else:
         app.config['SESSION_COOKIE_SECURE'] = False
         app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
@@ -491,8 +516,27 @@ def get_db():
     conn.row_factory = sqlite3.Row
     return conn
 
+# Mots de passe : scrypt salé (werkzeug, fourni avec Flask), format
+# "scrypt:32768:8:1$<sel>$<hash>". Les anciens comptes ont un SHA-256 non salé
+# (64 caractères hexadécimaux) : il reste accepté et est remplacé par le
+# nouveau format à la première connexion réussie.
 def hash_password(password):
-    return hashlib.sha256(password.encode()).hexdigest()
+    return generate_password_hash(password)
+
+def _is_legacy_hash(stored):
+    return isinstance(stored, str) and len(stored) == 64 and all(ch in '0123456789abcdef' for ch in stored)
+
+def verify_password(stored, password):
+    """Retourne (mot de passe correct, hash à mettre à jour)."""
+    if not stored or not password:
+        return False, False
+    if _is_legacy_hash(stored):
+        ok = hmac.compare_digest(stored, hashlib.sha256(password.encode()).hexdigest())
+        return ok, ok
+    try:
+        return check_password_hash(stored, password), False
+    except (ValueError, TypeError):
+        return False, False
 
 @lru_cache(maxsize=1)
 def load_birds_data():
@@ -504,6 +548,18 @@ birds_data = load_birds_data()
 # ============================================================================
 # ROUTES PRINCIPALES
 # ============================================================================
+
+@app.route('/healthz')
+def healthz():
+    """Sonde de santé (Docker healthcheck) : l'app répond et la base est lisible."""
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=5)
+        conn.execute("SELECT 1 FROM users LIMIT 1").fetchall()
+        conn.close()
+        return jsonify({"status": "ok"})
+    except Exception as e:
+        logger.error(f"healthz: {e}")
+        return jsonify({"status": "error"}), 503
 
 @app.route('/')
 def index():
@@ -594,13 +650,20 @@ def login():
 
     conn = get_db()
     c = conn.cursor()
-    password_hash = hash_password(password)
-
-    user = c.execute("SELECT * FROM users WHERE username = ? AND password_hash = ?",
-                     (username, password_hash)).fetchone()
+    user = c.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    ok, needs_rehash = verify_password(user['password_hash'], password) if user else (False, False)
+    if ok and needs_rehash:
+        # Ancien hash SHA-256 : on le remplace par le format salé
+        try:
+            c.execute("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+                      (hash_password(password), user['id'], user['password_hash']))
+            conn.commit()
+            logger.info(f"Mot de passe de l'utilisateur id={user['id']} migré vers scrypt")
+        except Exception as e:
+            logger.error(f"Migration du hash impossible (id={user['id']}): {e}")
     conn.close()
 
-    if user:
+    if ok:
         session.permanent = True
         session['user_id'] = user['id']
         session['username'] = user['username']
@@ -1780,8 +1843,8 @@ def change_password():
         conn.close()
         return jsonify({"error": "Utilisateur non trouvé"}), 404
 
-    current_hash = hash_password(current_password)
-    if current_hash != user['password_hash']:
+    ok, _ = verify_password(user['password_hash'], current_password)
+    if not ok:
         conn.close()
         return jsonify({"error": "Mot de passe actuel incorrect"}), 401
 

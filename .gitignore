@@ -5,3 +5,10 @@ __pycache__/
 .secret_key
 *.db
 node_modules/
+.env
+data/
+photos/
+*.db-journal
+*.db-wal
+*.db-shm
+.BirdexEnv/

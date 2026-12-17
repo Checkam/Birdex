@@ -1,0 +1,34 @@
+# Birdex en production : docker compose up -d --build
+# Prérequis : un dossier de données sur l'hôte (BIRDEX_DATA_HOST, par défaut
+# ./data) contenant ornithedex_v2.db et .secret_key, et un fichier .env non
+# versionné (voir .env.example).
+services:
+  birdex:
+    build: .
+    image: birdex:latest
+    container_name: ${BIRDEX_CONTAINER_NAME:-birdex}
+    restart: unless-stopped
+    # Même UID/GID que le propriétaire du dossier de données sur l'hôte
+    user: "${BIRDEX_UID:-1001}:${BIRDEX_GID:-1001}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    env_file:
+      - .env
+    environment:
+      BIRDEX_DATA_DIR: /data
+      BIRDEX_TRUST_PROXY: "1"
+    volumes:
+      - ${BIRDEX_DATA_HOST:-./data}:/data
+    ports:
+      # Uniquement en local : nginx est le seul point d'entrée public.
+      - "127.0.0.1:${BIRDEX_PORT:-10004}:8000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
