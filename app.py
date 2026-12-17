@@ -64,7 +64,8 @@ if os.path.exists(SECRET_KEY_FILE):
 else:
     # Générer une nouvelle clé et la sauvegarder
     app.secret_key = secrets.token_hex(32)
-    with open(SECRET_KEY_FILE, 'w') as f:
+    fd = os.open(SECRET_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # lisible par l'app seule
+    with os.fdopen(fd, 'w') as f:
         f.write(app.secret_key)
 
 # Configuration des sessions avec cookies persistants
