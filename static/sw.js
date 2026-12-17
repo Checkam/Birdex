@@ -1,5 +1,5 @@
-const CACHE_NAME = 'birdex-v2.12';
-const RUNTIME_CACHE = 'birdex-runtime-v2.12';
+const CACHE_NAME = 'birdex-v2.13';
+const RUNTIME_CACHE = 'birdex-runtime-v2.13';
 
 // Ressources à mettre en cache lors de l'installation
 // NOTE: Only cache own files. CDN resources like tailwindcss.com
@@ -11,8 +11,8 @@ const RUNTIME_CACHE = 'birdex-runtime-v2.12';
 // URL identiques à celles de templates/index.html (versionnées ?v=) : à garder synchro
 const PRECACHE_URLS = [
   '/',
-  '/static/app.bundle.js?v=3.13',
-  '/static/app.css?v=3.13',
+  '/static/app.bundle.js?v=3.14',
+  '/static/app.css?v=3.14',
   '/static/react.production.min.js?v=18.3.1',
   '/static/react-dom.production.min.js?v=18.3.1',
   '/static/icons/icon-96x96.png',

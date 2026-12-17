@@ -326,6 +326,22 @@ def add_photo_file_columns():
 
 add_photo_file_columns()
 
+# Migration: description personnelle de l'oiseau ("Ma description"), additif
+def add_discovery_description_column():
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        columns = [col[1] for col in conn.execute("PRAGMA table_info(discoveries)").fetchall()]
+        if 'description' not in columns:
+            conn.execute("ALTER TABLE discoveries ADD COLUMN description TEXT")
+            conn.commit()
+            logger.info("✓ Colonne description ajoutée à la table discoveries")
+    except Exception as e:
+        logger.error(f"Erreur lors de l'ajout de la colonne description: {e}")
+    finally:
+        conn.close()
+
+add_discovery_description_column()
+
 # ============================================================================
 # MIDDLEWARE DE LOGGING ET DEBUGGING
 # ============================================================================
@@ -942,7 +958,7 @@ def get_discoveries():
 
     # Récupérer toutes les découvertes avec leurs photos
     discoveries = c.execute("""
-        SELECT d.bird_number, d.discovered_at,
+        SELECT d.bird_number, d.discovered_at, d.description,
                p.id as photo_id,
                p.location, p.city, p.region, p.country, p.coordinates,
                p.date, p.sex, p.note
@@ -962,6 +978,7 @@ def get_discoveries():
         if bird_num not in result:
             result[bird_num] = {
                 'discovered_at': row['discovered_at'],
+                'description': row['description'] or '',
                 'photos': []
             }
 
@@ -1046,6 +1063,15 @@ def save_discoveries():
                     SET updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 """, (discovery_id,))
+
+            # "Ma description" : enregistrée seulement si le client l'envoie
+            if isinstance(bird_data, dict) and isinstance(bird_data.get('description'), str):
+                c.execute("UPDATE discoveries SET description = ? WHERE id = ?",
+                          (sanitize_input(bird_data['description'])[:5000], discovery_id))
+
+            # Envoi sans clé "photos" (ex. description seule) : on ne touche pas aux photos
+            if not isinstance(bird_data, dict) or 'photos' not in bird_data:
+                continue
 
             # GARDE-FOU ANTI-PERTE DE DONNÉES (bug du 15/12/2026)
             # Le client peut envoyer des oiseaux dont les photos ne sont pas
@@ -1208,14 +1234,14 @@ def discoveries_metadata():
     # Détails par oiseau
     birds = c.execute("""
         SELECT
-            d.bird_number,
+            d.bird_number, d.description,
             COUNT(p.id) as photo_count,
             GROUP_CONCAT(p.date) as dates,
             MAX(CASE WHEN p.coordinates != '' THEN 1 ELSE 0 END) as has_gps
         FROM discoveries d
         LEFT JOIN photos p ON d.id = p.discovery_id
         WHERE d.user_id = ?
-        GROUP BY d.bird_number
+        GROUP BY d.id
     """, (user_id,)).fetchall()
 
     result = {
@@ -1228,6 +1254,7 @@ def discoveries_metadata():
     for bird in birds:
         result["birds"][bird['bird_number']] = {
             "photo_count": bird['photo_count'],
+            "description": bird['description'] or '',
             "dates": bird['dates'].split(',') if bird['dates'] else [],
             "has_gps": bool(bird['has_gps'])
         }
@@ -1305,7 +1332,7 @@ def get_discoveries_light():
     c = conn.cursor()
 
     discoveries = c.execute("""
-        SELECT d.bird_number, d.discovered_at,
+        SELECT d.bird_number, d.discovered_at, d.description,
                p.id as photo_id,
                p.location, p.city, p.region, p.country, p.coordinates,
                p.date, p.sex, p.note
@@ -1323,7 +1350,7 @@ def get_discoveries_light():
         bird_num = row['bird_number']
 
         if bird_num not in result:
-            result[bird_num] = {'photos': []}
+            result[bird_num] = {'description': row['description'] or '', 'photos': []}
 
         if row['photo_id']:
             # Convertir les coordonnées JSON string en dict
@@ -1362,7 +1389,7 @@ def get_bird_discoveries(bird_number):
     c = conn.cursor()
 
     discovery = c.execute("""
-        SELECT d.bird_number, d.discovered_at,
+        SELECT d.bird_number, d.discovered_at, d.description,
                p.id as photo_id,
                p.location, p.city, p.region, p.country, p.coordinates,
                p.date, p.sex, p.note
@@ -1403,6 +1430,7 @@ def get_bird_discoveries(bird_number):
     return jsonify({
         "bird_number": bird_number,
         "discovered_at": discovery[0]['discovered_at'],
+        "description": discovery[0]['description'] or '',
         "photos": photos
     })
 

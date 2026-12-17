@@ -969,7 +969,7 @@ const BirdPokedex = () => {
         const light = {};
         Object.entries(meta.birds || {}).forEach(([num, b]) => {
           // Objets vides de la bonne longueur pour que la liste affiche les bons compteurs
-          light[num] = { photos: Array(b.photo_count || 0).fill({}) };
+          light[num] = { description: b.description || '', photos: Array(b.photo_count || 0).fill({}) };
         });
         setDiscoveries(light);
         setPhotosLoaded(false);
@@ -1004,7 +1004,11 @@ const BirdPokedex = () => {
         const data = await response.json();
         setDiscoveries(prev => ({
           ...prev,
-          [birdNumber]: { photos: data.photos || [] }
+          [birdNumber]: {
+            ...prev[birdNumber],
+            description: prev[birdNumber]?.description ?? data.description ?? '',
+            photos: data.photos || []
+          }
         }));
       }
     } catch (error) {
@@ -1081,6 +1085,28 @@ const BirdPokedex = () => {
 
   // N'envoie QUE l'oiseau modifié : les autres peuvent n'avoir que des compteurs
   // (chargement léger) et ne doivent surtout pas être renvoyés au serveur.
+  // "Ma description" : envoyée seule, 800 ms après la dernière frappe (ou à la
+  // sortie du champ), au lieu de renvoyer tout l'oiseau à chaque caractère.
+  const descSaveTimers = useRef({});
+  const saveDescription = (birdNumber, text, immediate = false) => {
+    const pending = descSaveTimers.current[birdNumber];
+    if (immediate && !pending) return; // rien en attente : déjà enregistré
+    clearTimeout(pending?.timer);
+    const send = () => {
+      delete descSaveTimers.current[birdNumber];
+      fetch('/api/discoveries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ [birdNumber]: { description: text } })
+      }).then((r) => {
+        if (!r.ok) showToast('❌ Description non enregistrée', 'error');
+      }).catch(() => showToast('❌ Description non enregistrée (hors ligne ?)', 'error'));
+    };
+    if (immediate) { send(); return; }
+    descSaveTimers.current[birdNumber] = { timer: setTimeout(send, 800) };
+  };
+
   const saveDiscoveries = async (newDiscoveries, birdNumber) => {
     addDebugLog(`💾 Compression des images...`);
     const toSend = birdNumber ? { [birdNumber]: newDiscoveries[birdNumber] } : newDiscoveries;
@@ -1802,7 +1828,6 @@ const BirdPokedex = () => {
       ...discoveries,
       [selectedBird.number]: {
         ...discoveries[selectedBird.number],
-        description: discoveries[selectedBird.number]?.description || '',
         photos: [
           ...(discoveries[selectedBird.number]?.photos || []),
           {
@@ -3348,16 +3373,18 @@ const BirdPokedex = () => {
                     <textarea
                       value={discoveries[selectedBird.number]?.description || ''}
                       onChange={(e) => {
-                        const newDiscoveries = {
-                          ...discoveries,
+                        const text = e.target.value;
+                        setDiscoveries(prev => ({
+                          ...prev,
                           [selectedBird.number]: {
-                            ...discoveries[selectedBird.number],
-                            description: e.target.value
+                            ...prev[selectedBird.number],
+                            description: text
                           }
-                        };
-                        setDiscoveries(newDiscoveries);
-                        saveDiscoveries(newDiscoveries, selectedBird.number);
+                        }));
+                        // Envoi différé de la description seule (pas des photos)
+                        saveDescription(selectedBird.number, text);
                       }}
+                      onBlur={(e) => saveDescription(selectedBird.number, e.target.value, true)}
                       placeholder="Ajoutez vos notes sur cet oiseau (comportement, habitat, observations personnelles...)"
                       className="w-full p-2 border-2 border-yellow-300 rounded resize-none focus:outline-none focus:border-yellow-400"
                       rows="3"
