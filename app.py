@@ -919,22 +919,6 @@ def get_current_user():
     else:
         return jsonify({"logged_in": False})
 
-@app.route('/api/debug/session', methods=['GET'])
-def debug_session():
-    """Endpoint de debugging pour vérifier l'état de la session"""
-    return jsonify({
-        "session_data": dict(session),
-        "session_keys": list(session.keys()),
-        "has_user_id": 'user_id' in session,
-        "cookies": list(request.cookies.keys()),
-        "headers": {
-            "user-agent": request.headers.get('User-Agent'),
-            "origin": request.headers.get('Origin'),
-            "referer": request.headers.get('Referer'),
-            "cookie": bool(request.headers.get('Cookie'))
-        }
-    })
-
 # ============================================================================
 # GESTION DES DÉCOUVERTES (NOUVEAU SYSTÈME)
 # ============================================================================

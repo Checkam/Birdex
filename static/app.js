@@ -4472,31 +4472,6 @@ const BirdPokedex = () => {
               </form>
             </div>
 
-            {/* Debug Session */}
-            {user?.is_admin && (
-              <div className="bg-yellow-100 dark:bg-yellow-900 rounded-lg p-4">
-                <h3 className="font-bold mb-2 text-gray-800 dark:text-white">🐛 Debug Session (Mobile)</h3>
-                <button
-                  onClick={async () => {
-                    try {
-                      const response = await fetch('/api/debug/session', { credentials: 'same-origin' });
-                      const data = await response.json();
-                      console.log('📊 DEBUG SESSION:', data);
-                      alert(JSON.stringify(data, null, 2));
-                    } catch (error) {
-                      console.error('Erreur debug:', error);
-                      showToast('Erreur: ' + error.message, 'error');
-                    }
-                  }}
-                  className="w-full bg-yellow-500 hover:bg-yellow-600 text-white font-bold py-2 px-4 rounded"
-                >
-                  🔍 Tester la session
-                </button>
-                <p className="text-xs mt-2 text-gray-600 dark:text-gray-300">
-                  Ouvrez la console (F12) pour voir les logs détaillés
-                </p>
-              </div>
-            )}
           </div>
         </div>
       </div>
