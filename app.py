@@ -291,6 +291,24 @@ def init_db():
 # Initialiser la DB au démarrage
 init_db()
 
+# Mode WAL : les lectures ne bloquent plus pendant une écriture (et
+# inversement). Réglage persistant dans le fichier de base ; il crée deux
+# fichiers à côté (-wal, -shm), d'où un dossier de données accessible en
+# écriture. Désactivable avec BIRDEX_SQLITE_WAL=0.
+def enable_wal():
+    if os.environ.get('BIRDEX_SQLITE_WAL', '1') != '1':
+        return
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    try:
+        mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+        logger.info(f"✓ SQLite journal_mode={mode}")
+    except Exception as e:
+        logger.error(f"Mode WAL impossible: {e}")
+    finally:
+        conn.close()
+
+enable_wal()
+
 # Migration: Ajouter la colonne show_map si elle n'existe pas
 def add_show_map_column():
     """Ajoute la colonne show_map à la table users"""
@@ -747,7 +765,7 @@ def photo_data_url(row, kind='thumb'):
 # ============================================================================
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15)  # attend un verrou d'écriture au lieu d'échouer
     conn.row_factory = sqlite3.Row
     return conn
 
