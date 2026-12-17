@@ -1054,7 +1054,9 @@ const BirdPokedex = () => {
     console.log(message);
   };
 
-  const compressImage = (base64Image, maxWidth = 800, quality = 0.7) => {
+  // Réduit l'image côté client avant envoi (plus grand côté <= maxSide).
+  // Le serveur produit ensuite un WebP 1600 px + une miniature 400 px sans EXIF.
+  const compressImage = (base64Image, maxSide = 1600, quality = 0.82) => {
     return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
@@ -1062,10 +1064,9 @@ const BirdPokedex = () => {
         let width = img.width;
         let height = img.height;
 
-        if (width > maxWidth) {
-          height = (height * maxWidth) / width;
-          width = maxWidth;
-        }
+        const scale = Math.min(1, maxSide / Math.max(width, height));
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
 
         canvas.width = width;
         canvas.height = height;

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'birdex-v2.11';
-const RUNTIME_CACHE = 'birdex-runtime-v2.11';
+const CACHE_NAME = 'birdex-v2.12';
+const RUNTIME_CACHE = 'birdex-runtime-v2.12';
 
 // Ressources à mettre en cache lors de l'installation
 // NOTE: Only cache own files. CDN resources like tailwindcss.com
@@ -11,8 +11,8 @@ const RUNTIME_CACHE = 'birdex-runtime-v2.11';
 // URL identiques à celles de templates/index.html (versionnées ?v=) : à garder synchro
 const PRECACHE_URLS = [
   '/',
-  '/static/app.bundle.js?v=3.12',
-  '/static/app.css?v=3.12',
+  '/static/app.bundle.js?v=3.13',
+  '/static/app.css?v=3.13',
   '/static/react.production.min.js?v=18.3.1',
   '/static/react-dom.production.min.js?v=18.3.1',
   '/static/icons/icon-96x96.png',
@@ -79,6 +79,24 @@ self.addEventListener('fetch', (event) => {
       url.pathname.startsWith('/api/story-templates') ||
       url.pathname.startsWith('/api/admin')) {
     event.respondWith(fetch(request));
+    return;
+  }
+
+  // Photos (/media/<id>/<full|thumb>?s=...) : le contenu d'une URL ne change
+  // jamais -> Cache First ; seules les réponses 200 sont mises en cache.
+  if (url.pathname.startsWith('/media/')) {
+    event.respondWith(
+      caches.match(request).then((cachedResponse) => {
+        if (cachedResponse) return cachedResponse;
+        return fetch(request).then((response) => {
+          if (response && response.status === 200) {
+            const responseClone = response.clone();
+            caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, responseClone));
+          }
+          return response;
+        });
+      })
+    );
     return;
   }
 

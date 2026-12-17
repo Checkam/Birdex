@@ -3,6 +3,7 @@ import json
 import sqlite3
 import hashlib
 import hmac
+import re
 import gzip
 import secrets
 import uuid
@@ -302,6 +303,28 @@ def add_profile_columns():
 
 add_profile_columns()
 
+# Migration: colonnes du stockage des photos sur disque (additif, sûr)
+def add_photo_file_columns():
+    """file_name / thumb_name : chemins relatifs dans PHOTO_DIR.
+    upload_hash : empreinte de l'image envoyée, pour reconnaître une photo
+    renvoyée par le client sans son id (évite les doublons)."""
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    try:
+        c.execute("PRAGMA table_info(photos)")
+        columns = [column[1] for column in c.fetchall()]
+        for col in ('file_name', 'thumb_name', 'upload_hash'):
+            if col not in columns:
+                c.execute(f"ALTER TABLE photos ADD COLUMN {col} TEXT")
+                logger.info(f"✓ Colonne {col} ajoutée à la table photos")
+        conn.commit()
+    except Exception as e:
+        logger.error(f"Erreur lors de l'ajout des colonnes photos: {e}")
+    finally:
+        conn.close()
+
+add_photo_file_columns()
+
 # ============================================================================
 # MIDDLEWARE DE LOGGING ET DEBUGGING
 # ============================================================================
@@ -508,6 +531,146 @@ def compress_image(image_data, max_size=(800, 800), quality=85):
         }
 
 # ============================================================================
+# PHOTOS SUR DISQUE
+# Fichiers dans PHOTO_DIR/<user_id>/<uuid>.webp (+ _t.webp pour la miniature),
+# sans EXIF. Le navigateur reçoit des URL signées /media/<id>/<full|thumb>?s=…
+# (HMAC avec la clé secrète) : seul le serveur peut les fabriquer, et il ne
+# les donne qu'à ceux qui ont le droit de voir la photo (propriétaire, ou
+# visiteur d'un profil partagé). Les photos encore en base (avant migration)
+# sont servies depuis la base, de façon transparente.
+# ============================================================================
+
+PHOTO_FULL_MAX = (1600, 1600)
+PHOTO_THUMB_MAX = (400, 400)
+_MEDIA_RE = re.compile(r'/media/(\d+)/(full|thumb)\?s=([0-9a-f]{32})')
+
+
+def photo_sig(photo_id, kind):
+    msg = f"{int(photo_id)}:{kind}".encode()
+    return hmac.new(app.secret_key.encode(), msg, hashlib.sha256).hexdigest()[:32]
+
+
+def photo_url(photo_id, kind='full'):
+    return f"/media/{int(photo_id)}/{kind}?s={photo_sig(photo_id, kind)}"
+
+
+def photo_id_from_url(value):
+    """Retrouve l'id d'une photo à partir d'une URL /media/ signée (ou None)."""
+    if not isinstance(value, str) or value.startswith('data:'):
+        return None
+    m = _MEDIA_RE.search(value)
+    if not m:
+        return None
+    pid, kind, sig = int(m.group(1)), m.group(2), m.group(3)
+    return pid if hmac.compare_digest(sig, photo_sig(pid, kind)) else None
+
+
+def _decode_data_url(data_url):
+    if not isinstance(data_url, str) or not data_url:
+        raise ValueError("image vide")
+    payload = data_url.split(',', 1)[1] if data_url.startswith('data:') and ',' in data_url else data_url
+    return base64.b64decode(payload)
+
+
+def _to_rgb(img):
+    img = ImageOps.exif_transpose(img)  # applique l'orientation EXIF avant de la jeter
+    if img.mode in ('RGBA', 'LA', 'P'):
+        img = img.convert('RGBA')
+        background = Image.new('RGB', img.size, (255, 255, 255))
+        background.paste(img, mask=img.split()[-1])
+        return background
+    return img.convert('RGB') if img.mode != 'RGB' else img
+
+
+def _webp_bytes(img, max_size, quality):
+    out = img.copy()
+    out.thumbnail(max_size, Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    out.save(buf, format='WEBP', quality=quality, method=4)  # aucun EXIF n'est écrit
+    return buf.getvalue()
+
+
+def _write_atomic(rel_path, data):
+    path = os.path.join(PHOTO_DIR, rel_path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp-{uuid.uuid4().hex}"
+    with open(tmp, 'wb') as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def store_photo_files(user_id, data_url):
+    """Traite une image envoyée (data URL) : WebP 1600 px + miniature 400 px,
+    sans EXIF, écrites dans PHOTO_DIR. Retourne un dict de métadonnées."""
+    img = Image.open(io.BytesIO(_decode_data_url(data_url)))
+    img.load()
+    img = _to_rgb(img)
+    full = _webp_bytes(img, PHOTO_FULL_MAX, 82)
+    thumb = _webp_bytes(img, PHOTO_THUMB_MAX, 75)
+    key = uuid.uuid4().hex
+    file_name = f"{int(user_id)}/{key}.webp"
+    thumb_name = f"{int(user_id)}/{key}_t.webp"
+    _write_atomic(file_name, full)
+    _write_atomic(thumb_name, thumb)
+    return {'file_name': file_name, 'thumb_name': thumb_name, 'size': len(full),
+            'full_bytes': full, 'thumb_bytes': thumb}
+
+
+def trash_photo_files(names):
+    """Ne supprime jamais un fichier photo : il est déplacé dans PHOTO_DIR/.trash
+    (à vider à la main après vérification)."""
+    for name in names:
+        if not name:
+            continue
+        src = os.path.join(PHOTO_DIR, name)
+        if os.path.isfile(src):
+            dst = os.path.join(PHOTO_DIR, '.trash', name)
+            try:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                os.replace(src, dst)
+            except OSError as e:
+                logger.error(f"Mise à la corbeille impossible pour {name}: {e}")
+
+
+def _safe_photo_path(rel):
+    if not rel:
+        return None
+    path = os.path.realpath(os.path.join(PHOTO_DIR, rel))
+    root = os.path.realpath(PHOTO_DIR)
+    if not path.startswith(root + os.sep) or not os.path.isfile(path):
+        return None
+    return path
+
+
+def _mime_from_data_url(data_url, default='image/jpeg'):
+    if isinstance(data_url, str) and data_url.startswith('data:') and ';' in data_url:
+        return data_url[5:data_url.index(';')] or default
+    return default
+
+
+def photo_bytes(row, kind):
+    """(octets, type MIME) d'une photo depuis le disque, sinon depuis la base."""
+    rel = row['thumb_name'] if kind == 'thumb' else row['file_name']
+    path = _safe_photo_path(rel)
+    if path:
+        with open(path, 'rb') as f:
+            return f.read(), ('image/webp' if path.endswith('.webp') else
+                              'image/png' if path.endswith('.png') else 'image/jpeg')
+    data = (row['photo_thumbnail'] or row['photo_data']) if kind == 'thumb' else row['photo_data']
+    if not data:
+        return None, None
+    return _decode_data_url(data), _mime_from_data_url(data)
+
+
+def photo_data_url(row, kind='thumb'):
+    content, mime = photo_bytes(row, kind)
+    if not content:
+        return None
+    return f"data:{mime};base64,{base64.b64encode(content).decode()}"
+
+# ============================================================================
 # FONCTIONS UTILITAIRES
 # ============================================================================
 
@@ -572,6 +735,42 @@ def share_profile(token):
 @app.route('/profiles')
 def profiles_directory():
     return render_template('profiles.html')
+
+@app.route('/media/<int:photo_id>/<kind>')
+def serve_photo(photo_id, kind):
+    """Sert une photo. Contrôle d'accès : signature HMAC de l'URL, que le
+    serveur ne délivre qu'à ceux qui peuvent voir la photo."""
+    if kind not in ('full', 'thumb'):
+        abort(404)
+    if not hmac.compare_digest(request.args.get('s', ''), photo_sig(photo_id, kind)):
+        abort(403)
+    conn = get_db()
+    row = conn.execute("""SELECT id, file_name, thumb_name, photo_data, photo_thumbnail
+                          FROM photos WHERE id = ?""", (photo_id,)).fetchone()
+    conn.close()
+    if not row:
+        abort(404)
+    cache_header = 'private, max-age=31536000, immutable'  # le contenu d'un id ne change jamais
+    rel = row['thumb_name'] if kind == 'thumb' else row['file_name']
+    path = _safe_photo_path(rel)
+    if path and X_ACCEL_PREFIX:
+        # nginx envoie le fichier lui-même (location "internal")
+        resp = make_response('')
+        resp.headers['X-Accel-Redirect'] = f"{X_ACCEL_PREFIX}/{rel}"
+        resp.headers['Content-Type'] = 'image/webp' if rel.endswith('.webp') else 'image/jpeg'
+        resp.headers['Cache-Control'] = cache_header
+        return resp
+    if path:
+        resp = send_file(path, max_age=31536000, conditional=True)
+        resp.headers['Cache-Control'] = cache_header
+        return resp
+    content, mime = photo_bytes(row, kind)  # photo pas encore migrée : depuis la base
+    if not content:
+        abort(404)
+    resp = make_response(content)
+    resp.headers['Content-Type'] = mime
+    resp.headers['Cache-Control'] = cache_header
+    return resp
 
 # ============================================================================
 # PWA SUPPORT
@@ -743,7 +942,7 @@ def get_discoveries():
     # Récupérer toutes les découvertes avec leurs photos
     discoveries = c.execute("""
         SELECT d.bird_number, d.discovered_at,
-               p.id as photo_id, p.photo_data, p.photo_thumbnail,
+               p.id as photo_id,
                p.location, p.city, p.region, p.country, p.coordinates,
                p.date, p.sex, p.note
         FROM discoveries d
@@ -777,8 +976,8 @@ def get_discoveries():
 
             result[bird_num]['photos'].append({
                 'id': row['photo_id'],
-                'photo': row['photo_data'],
-                'thumbnail': row['photo_thumbnail'],
+                'photo': photo_url(row['photo_id'], 'full'),
+                'thumbnail': photo_url(row['photo_id'], 'thumb'),
                 'location': row['location'],
                 'city': row['city'],
                 'region': row['region'],
@@ -812,6 +1011,7 @@ def save_discoveries():
 
     conn = get_db()
     c = conn.cursor()
+    new_files, removed_files = [], []
 
     try:
         # Vérifier la limite de 10000 photos par utilisateur
@@ -846,77 +1046,117 @@ def save_discoveries():
                     WHERE id = ?
                 """, (discovery_id,))
 
-            # GARDE-FOU ANTI-PERTE DE DONNÉES
+            # GARDE-FOU ANTI-PERTE DE DONNÉES (bug du 15/12/2026)
             # Le client peut envoyer des oiseaux dont les photos ne sont pas
             # chargées (compteurs vides du chargement léger, ou pas de clé
-            # "photos"). Avant, on supprimait toutes les photos de l'oiseau puis
-            # on ne réinsérait que celles qui contenaient une image : les autres
-            # étaient PERDUES. Désormais, si la liste n'est pas complète, on ne
+            # "photos"). On ne supprime une photo QUE si la liste reçue est
+            # complète (chaque élément contient une image). Sinon on ne
             # supprime rien et on ajoute seulement les nouvelles photos.
             photos_in = bird_data.get('photos') if isinstance(bird_data, dict) else None
             complete = isinstance(photos_in, list) and all(
                 isinstance(p, dict) and p.get('photo') for p in photos_in)
+            if not complete:
+                logger.warning(f"⚠️ Oiseau {bird_number} (user {user_id}) : liste de photos incomplète, "
+                               f"aucune suppression")
+
+            existing = {row['id']: row for row in c.execute("""
+                SELECT id, upload_hash, file_name, thumb_name FROM photos
+                WHERE discovery_id = ? AND user_id = ?
+            """, (discovery_id, user_id)).fetchall()}
+            by_hash = {row['upload_hash']: pid for pid, row in existing.items() if row['upload_hash']}
+            kept = set()
+
+            for photo_in in (photos_in or []):
+                if not isinstance(photo_in, dict) or not photo_in.get('photo'):
+                    continue
+                image = photo_in['photo']
+
+                # Photo déjà enregistrée ? (par id, par URL /media/ signée,
+                # ou par empreinte si le client la renvoie sans id)
+                pid = None
+                try:
+                    if photo_in.get('id') is not None and int(photo_in['id']) in existing:
+                        pid = int(photo_in['id'])
+                except (TypeError, ValueError):
+                    pid = None
+                if pid is None:
+                    url_pid = photo_id_from_url(image)
+                    if url_pid in existing:
+                        pid = url_pid
+                upload_hash = None
+                if pid is None and isinstance(image, str) and image.startswith('data:'):
+                    upload_hash = hashlib.sha256(image.encode()).hexdigest()
+                    if by_hash.get(upload_hash) in existing:
+                        pid = by_hash[upload_hash]
+
+                coordinates = photo_in.get('coordinates', '')
+                if isinstance(coordinates, dict):
+                    coordinates = json.dumps(coordinates)
+                fields = (
+                    sanitize_input(photo_in.get('location', '')),
+                    sanitize_input(photo_in.get('city', '')),
+                    sanitize_input(photo_in.get('region', '')),
+                    sanitize_input(photo_in.get('country', '')),
+                    coordinates,
+                    sanitize_input(photo_in.get('date', '')),
+                    sanitize_input(photo_in.get('sex', '')),
+                    sanitize_input(photo_in.get('note', '')),
+                )
+
+                if pid is not None:
+                    kept.add(pid)
+                    if complete:
+                        # Mise à jour des informations, l'image ne change pas
+                        c.execute("""
+                            UPDATE photos SET location = ?, city = ?, region = ?, country = ?,
+                                   coordinates = ?, date = ?, sex = ?, note = ?,
+                                   updated_at = CURRENT_TIMESTAMP
+                            WHERE id = ? AND user_id = ?
+                        """, fields + (pid, user_id))
+                    continue
+
+                if not (isinstance(image, str) and image.startswith('data:image')):
+                    # URL inconnue (photo d'un autre utilisateur, signature invalide…)
+                    logger.warning(f"⚠️ Photo ignorée pour l'oiseau {bird_number} (user {user_id}) : image non reconnue")
+                    continue
+
+                # Nouvelle photo : fichiers WebP sur disque (+ copie en base si activée)
+                stored = store_photo_files(user_id, image)
+                new_files.extend([stored['file_name'], stored['thumb_name']])
+                if PHOTO_DB_COPY:
+                    db_full = "data:image/webp;base64," + base64.b64encode(stored['full_bytes']).decode()
+                    db_thumb = "data:image/webp;base64," + base64.b64encode(stored['thumb_bytes']).decode()
+                else:
+                    db_full, db_thumb = '', None
+                c.execute("""
+                    INSERT INTO photos (
+                        discovery_id, user_id, bird_number,
+                        photo_data, photo_thumbnail, file_size,
+                        location, city, region, country, coordinates,
+                        date, sex, note,
+                        file_name, thumb_name, upload_hash
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (discovery_id, user_id, bird_number,
+                      db_full, db_thumb, stored['size']) + fields +
+                     (stored['file_name'], stored['thumb_name'], upload_hash))
+                new_id = c.lastrowid
+                kept.add(new_id)
+                if upload_hash:
+                    by_hash[upload_hash] = new_id
+                    existing[new_id] = {'id': new_id, 'upload_hash': upload_hash,
+                                        'file_name': stored['file_name'], 'thumb_name': stored['thumb_name']}
 
             if complete:
-                # Liste complète : remplacement (gère édition et suppression)
-                c.execute("""
-                    DELETE FROM photos
-                    WHERE discovery_id = ? AND user_id = ?
-                """, (discovery_id, user_id))
-                photos_to_insert = photos_in
-            else:
-                photos_to_insert = [p for p in (photos_in or [])
-                                    if isinstance(p, dict) and p.get('photo') and 'id' not in p]
-                logger.warning(f"⚠️ Oiseau {bird_number} (user {user_id}) : liste de photos incomplète, "
-                               f"aucune suppression, {len(photos_to_insert)} nouvelle(s) photo(s) ajoutée(s)")
-
-            # Traiter les photos
-            if photos_to_insert:
-                for photo_data in photos_to_insert:
-                    if 'photo' not in photo_data or not photo_data['photo']:
-                        continue
-
-                    # Compresser l'image seulement si c'est une nouvelle photo (pas déjà compressée)
-                    photo_to_save = photo_data['photo']
-                    if 'id' not in photo_data:
-                        # Nouvelle photo : compresser
-                        compressed = compress_image(photo_data['photo'])
-                        photo_to_save = compressed['full']
-                        thumbnail = compressed['thumbnail']
-                        file_size = compressed['size']
-                    else:
-                        # Photo existante : garder telle quelle
-                        thumbnail = photo_data.get('thumbnail', '')
-                        file_size = 0
-
-                    # Convertir les coordonnées en JSON string si c'est un dict
-                    coordinates = photo_data.get('coordinates', '')
-                    if isinstance(coordinates, dict):
-                        coordinates = json.dumps(coordinates)
-
-                    # Sauvegarder la photo (avec protection XSS sur les champs texte)
-                    c.execute("""
-                        INSERT INTO photos (
-                            discovery_id, user_id, bird_number,
-                            photo_data, photo_thumbnail, file_size,
-                            location, city, region, country, coordinates,
-                            date, sex, note
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, (
-                        discovery_id, user_id, bird_number,
-                        photo_to_save, thumbnail, file_size,
-                        sanitize_input(photo_data.get('location', '')),
-                        sanitize_input(photo_data.get('city', '')),
-                        sanitize_input(photo_data.get('region', '')),
-                        sanitize_input(photo_data.get('country', '')),
-                        coordinates,
-                        sanitize_input(photo_data.get('date', '')),
-                        sanitize_input(photo_data.get('sex', '')),
-                        sanitize_input(photo_data.get('note', ''))
-                    ))
+                # Liste complète : les photos absentes ont été supprimées par l'utilisateur
+                for pid, row in existing.items():
+                    if pid not in kept:
+                        c.execute("DELETE FROM photos WHERE id = ? AND user_id = ?", (pid, user_id))
+                        removed_files.extend([row['file_name'], row['thumb_name']])
 
         conn.commit()
         logger.info(f"✓ Données sauvegardées avec succès pour user_id={user_id}")
+        trash_photo_files(removed_files)
+        new_files = []
 
         # Invalider le cache
         cache.delete(f'discoveries_v2_{user_id}')
@@ -927,6 +1167,7 @@ def save_discoveries():
 
     except Exception as e:
         conn.rollback()
+        trash_photo_files(new_files)  # fichiers écrits pour une sauvegarde annulée
         logger.error(f"ERREUR lors de la sauvegarde: {e}", exc_info=True)
         return jsonify({"error": str(e)}), 500
     finally:
@@ -1022,7 +1263,7 @@ def discoveries_gallery():
     # Récupérer les photos avec pagination
     photos = c.execute("""
         SELECT
-            p.id, p.bird_number, p.photo_thumbnail,
+            p.id, p.bird_number,
             p.date, p.location, p.city
         FROM photos p
         WHERE p.user_id = ?
@@ -1035,7 +1276,7 @@ def discoveries_gallery():
     total_pages = (total + per_page - 1) // per_page
 
     return jsonify({
-        "photos": [dict(row) for row in photos],
+        "photos": [dict(row, photo_thumbnail=photo_url(row['id'], 'thumb')) for row in photos],
         "total": total,
         "page": page,
         "per_page": per_page,
@@ -1064,7 +1305,7 @@ def get_discoveries_light():
 
     discoveries = c.execute("""
         SELECT d.bird_number, d.discovered_at,
-               p.id as photo_id, p.photo_data, p.photo_thumbnail,
+               p.id as photo_id,
                p.location, p.city, p.region, p.country, p.coordinates,
                p.date, p.sex, p.note
         FROM discoveries d
@@ -1094,8 +1335,8 @@ def get_discoveries_light():
 
             result[bird_num]['photos'].append({
                 'id': row['photo_id'],
-                'photo': row['photo_data'],  # Photo complete en base64
-                'thumbnail': row['photo_thumbnail'],
+                'photo': photo_url(row['photo_id'], 'full'),
+                'thumbnail': photo_url(row['photo_id'], 'thumb'),
                 'location': row['location'],
                 'city': row['city'],
                 'region': row['region'],
@@ -1121,7 +1362,7 @@ def get_bird_discoveries(bird_number):
 
     discovery = c.execute("""
         SELECT d.bird_number, d.discovered_at,
-               p.id as photo_id, p.photo_data, p.photo_thumbnail,
+               p.id as photo_id,
                p.location, p.city, p.region, p.country, p.coordinates,
                p.date, p.sex, p.note
         FROM discoveries d
@@ -1146,8 +1387,8 @@ def get_bird_discoveries(bird_number):
                     coordinates = ''
             photos.append({
                 'id': row['photo_id'],
-                'photo': row['photo_data'],
-                'thumbnail': row['photo_thumbnail'],
+                'photo': photo_url(row['photo_id'], 'full'),
+                'thumbnail': photo_url(row['photo_id'], 'thumb'),
                 'location': row['location'],
                 'city': row['city'],
                 'region': row['region'],
@@ -1175,7 +1416,7 @@ def get_photo(bird_number, photo_id):
     c = conn.cursor()
 
     photo = c.execute("""
-        SELECT photo_data
+        SELECT id
         FROM photos
         WHERE id = ? AND user_id = ? AND bird_number = ?
     """, (photo_id, user_id, bird_number)).fetchone()
@@ -1185,7 +1426,7 @@ def get_photo(bird_number, photo_id):
     if not photo:
         return jsonify({"error": "Photo non trouvee"}), 404
 
-    return jsonify({"photo": photo['photo_data']})
+    return jsonify({"photo": photo_url(photo['id'], 'full')})
 
 # ============================================================================
 # GESTION DU THÈME
@@ -1302,7 +1543,7 @@ def get_shared_profile(token):
     # Récupérer les découvertes
     discoveries = c.execute("""
         SELECT d.bird_number,
-               p.photo_data, p.location, p.city, p.region,
+               p.id as photo_id, p.location, p.city, p.region,
                p.country, p.coordinates, p.date, p.sex, p.note
         FROM discoveries d
         LEFT JOIN photos p ON d.id = p.discovery_id
@@ -1322,7 +1563,7 @@ def get_shared_profile(token):
             discoveries_data[bird_num] = {'photos': []}
 
         # Ajouter la photo uniquement si elle existe
-        if row['photo_data']:
+        if row['photo_id']:
             # Convertir les coordonnées JSON string en dict
             coordinates = row['coordinates']
             if coordinates and isinstance(coordinates, str):
@@ -1332,7 +1573,8 @@ def get_shared_profile(token):
                     coordinates = ''
 
             discoveries_data[bird_num]['photos'].append({
-                'photo': row['photo_data'],
+                'photo': photo_url(row['photo_id'], 'full'),
+                'thumbnail': photo_url(row['photo_id'], 'thumb'),
                 'location': row['location'],
                 'city': row['city'],
                 'region': row['region'],
@@ -1368,7 +1610,7 @@ def get_photos_thumbnails():
     conn = get_db()
     c = conn.cursor()
     photos = c.execute("""
-        SELECT p.id, p.bird_number, p.photo_thumbnail
+        SELECT p.id, p.bird_number
         FROM photos p
         WHERE p.user_id = ?
         ORDER BY p.created_at DESC
@@ -1379,7 +1621,7 @@ def get_photos_thumbnails():
         "photos": [{
             "id": row['id'],
             "bird_number": row['bird_number'],
-            "thumbnail": row['photo_thumbnail']
+            "thumbnail": photo_url(row['id'], 'thumb')
         } for row in photos]
     })
 
@@ -1403,13 +1645,14 @@ def set_profile_photo():
     # Si un photo_id est fourni, vérifier que la photo appartient à l'utilisateur
     if photo_id:
         photo = c.execute(
-            "SELECT photo_data, photo_thumbnail FROM photos WHERE id = ? AND user_id = ?",
+            "SELECT id, file_name, thumb_name, photo_data, photo_thumbnail FROM photos WHERE id = ? AND user_id = ?",
             (photo_id, user_id)).fetchone()
         if not photo:
             conn.close()
             return jsonify({"error": "Photo introuvable ou non autorisée"}), 404
-        photo_data = photo['photo_data']
-        thumbnail = photo['photo_thumbnail']
+        # Miniature 400 px copiée dans le profil (indépendante du fichier photo)
+        thumbnail = photo_data_url(photo, 'thumb')
+        photo_data = thumbnail
 
     # Sinon compresser l'image fournie (petite photo de profil)
     else:
@@ -1702,7 +1945,7 @@ def admin_user_photos(user_id):
         return jsonify({"error": "Utilisateur non trouvé"}), 404
 
     photos = c.execute("""
-        SELECT p.id, p.bird_number, p.photo_data, p.photo_thumbnail,
+        SELECT p.id, p.bird_number,
                p.date, p.location, p.city, p.region, p.country, p.sex, p.note
         FROM photos p
         WHERE p.user_id = ?
@@ -1720,7 +1963,8 @@ def admin_user_photos(user_id):
         "user_id": user_id,
         "discovered_count": discovered or 0,
         "total_photos": len(photos),
-        "photos": [dict(row) for row in photos]
+        "photos": [dict(row, photo_data=photo_url(row['id'], 'full'),
+                        photo_thumbnail=photo_url(row['id'], 'thumb')) for row in photos]
     })
 
 @app.route('/api/admin/delete-user/<int:user_id>', methods=['POST'])
@@ -1742,6 +1986,9 @@ def admin_delete_user(user_id):
         conn.close()
         return jsonify({"error": "Utilisateur non trouvé"}), 404
 
+    files = []
+    for row in c.execute("SELECT file_name, thumb_name FROM photos WHERE user_id = ?", (user_id,)).fetchall():
+        files.extend([row['file_name'], row['thumb_name']])
     try:
         # Supprimer dans l'ordre (contraintes de clés étrangères)
         c.execute("DELETE FROM stats WHERE user_id = ?", (user_id,))
@@ -1750,6 +1997,7 @@ def admin_delete_user(user_id):
         c.execute("DELETE FROM discoveries WHERE user_id = ?", (user_id,))
         c.execute("DELETE FROM users WHERE id = ?", (user_id,))
         conn.commit()
+        trash_photo_files(files)
     except Exception as e:
         conn.rollback()
         conn.close()
