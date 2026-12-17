@@ -104,3 +104,18 @@ l'admin nécessaire.
   sans perte des nouvelles photos).
 - Vider `/srv/birdex/data/photos/.trash/` après vérification.
 - Les sauvegardes doivent inclure `/srv/birdex/data/photos/` en plus de la base.
+
+## 5. Sauvegardes quotidiennes
+
+`scripts/backup_birdex.sh` (API backup SQLite + integrity_check + comptes,
+`.secret_key`, archive des photos, sommes SHA-256) dans
+`~/Birdex-backups/daily/AAAAMMJJ-HHMMSS/`, 14 jours gardés. La rotation ne
+supprime que les dossiers créés par le script (marqueur `.birdex-daily`).
+
+```bash
+crontab -e   # utilisateur ubuntu
+17 3 * * * /home/ubuntu/birdex-app/scripts/backup_birdex.sh >> /home/ubuntu/Birdex-backups/daily.log 2>&1
+```
+
+Environ 22 Mo par jour aujourd'hui (≈ 300 Mo pour 14 jours). Pensez à une
+copie hors du VPS (par exemple rapatriement régulier sur le PC).
