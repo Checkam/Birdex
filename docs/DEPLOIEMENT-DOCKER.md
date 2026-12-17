@@ -82,7 +82,7 @@ mots de passe) :
 ```bash
 sudo cp ~/Birdex-backups/nginx-birdex-avant-docker.conf /etc/nginx/sites-available/birdex.bzh-cloud.fr
 cd ~/birdex-app && sudo docker compose down
-sudo screen -S Birdex -p 0 -X stuff "cd /home/ubuntu/birdex-app && BIRDEX_DATA_DIR=/srv/birdex/data /home/ubuntu/Birdex/.BirdexEnv/bin/python3 app.py\n"
+sudo screen -S Birdex -p 0 -X stuff "cd /home/ubuntu/birdex-app && BIRDEX_DATA_DIR=/srv/birdex/data BIRDEX_TRUST_PROXY=1 /home/ubuntu/Birdex/.BirdexEnv/bin/python3 app.py\n"
 sudo nginx -t && sudo systemctl reload nginx
 # (le screen tourne en root : avant de relancer Docker plus tard,
 #  sudo chown -R ubuntu:ubuntu /srv/birdex/data)

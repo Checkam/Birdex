@@ -107,6 +107,61 @@ def sanitize_input(text):
         return text
     return bleach.clean(text, tags=[], strip=True)
 
+# ----------------------------------------------------------------------------
+# Anti force brute : nombre d'échecs par clé (IP, ou utilisateur) sur une
+# fenêtre glissante, en mémoire. Suffisant avec un seul processus gunicorn
+# (voir gunicorn.conf.py) ; remis à zéro au redémarrage.
+# Derrière nginx, l'IP réelle n'est connue qu'avec BIRDEX_TRUST_PROXY=1.
+# ----------------------------------------------------------------------------
+import threading
+from collections import deque
+
+class FailureLimiter:
+    def __init__(self, max_failures, window_seconds):
+        self.max_failures = max_failures
+        self.window = window_seconds
+        self._events = {}
+        self._lock = threading.Lock()
+
+    def _prune(self, key, now):
+        q = self._events.get(key)
+        while q and q[0] <= now - self.window:
+            q.popleft()
+        if q is not None and not q:
+            del self._events[key]
+        return self._events.get(key)
+
+    def retry_after(self, key):
+        """Secondes à attendre si la clé est bloquée, sinon 0."""
+        now = time.monotonic()
+        with self._lock:
+            q = self._prune(key, now)
+            if q and len(q) >= self.max_failures:
+                return max(1, int(q[0] + self.window - now) + 1)
+            return 0
+
+    def record(self, key):
+        now = time.monotonic()
+        with self._lock:
+            self._prune(key, now)
+            self._events.setdefault(key, deque()).append(now)
+            if len(self._events) > 50000:  # garde-fou mémoire
+                self._events.clear()
+
+LOGIN_LIMITER = FailureLimiter(max_failures=10, window_seconds=15 * 60)      # échecs de connexion / IP
+REGISTER_LIMITER = FailureLimiter(max_failures=10, window_seconds=60 * 60)   # inscriptions / IP
+PASSWORD_LIMITER = FailureLimiter(max_failures=5, window_seconds=15 * 60)    # mauvais mot de passe actuel / compte
+
+def client_ip():
+    return request.remote_addr or 'inconnue'
+
+def too_many_attempts(retry_after):
+    minutes = max(1, (retry_after + 59) // 60)
+    resp = jsonify({"error": f"Trop de tentatives. Réessayez dans {minutes} minute(s)."})
+    resp.status_code = 429
+    resp.headers['Retry-After'] = str(retry_after)
+    return resp
+
 # Décorateur pour ajouter un délai de connexion
 def login_delay(seconds=2):
     """Ajoute un délai avant l'exécution de la fonction pour prévenir les attaques par force brute"""
@@ -835,6 +890,10 @@ def register():
     if len(password) < 6:
         return jsonify({"error": "Le mot de passe doit contenir au moins 6 caractères"}), 400
 
+    wait = REGISTER_LIMITER.retry_after(client_ip())
+    if wait:
+        return too_many_attempts(wait)
+
     conn = get_db()
     try:
         c = conn.cursor()
@@ -843,6 +902,7 @@ def register():
                   (username, password_hash))
         conn.commit()
         user_id = c.lastrowid
+        REGISTER_LIMITER.record(client_ip())
 
         session.permanent = True
         session['user_id'] = user_id
@@ -855,7 +915,6 @@ def register():
         conn.close()
 
 @app.route('/api/auth/login', methods=['POST'])
-@login_delay(2)  # Protection contre le brute-force
 def login():
     data = request.json
     username = sanitize_input(data.get('username'))
@@ -863,6 +922,13 @@ def login():
 
     if not username or not password:
         return jsonify({"error": "Username et password requis"}), 400
+
+    # Protection contre la force brute : 10 échecs max par IP sur 15 min
+    ip = client_ip()
+    wait = LOGIN_LIMITER.retry_after(ip)
+    if wait:
+        logger.warning(f"Connexion bloquée (trop d'échecs) pour {ip}")
+        return too_many_attempts(wait)
 
     conn = get_db()
     c = conn.cursor()
@@ -885,6 +951,7 @@ def login():
         session['username'] = user['username']
         return jsonify({"success": True, "username": user['username']})
     else:
+        LOGIN_LIMITER.record(ip)
         return jsonify({"error": "Identifiants incorrects"}), 401
 
 @app.route('/api/auth/logout', methods=['POST'])
@@ -2077,7 +2144,6 @@ def admin_reset_password(user_id):
     })
 
 @app.route('/api/auth/change-password', methods=['POST'])
-@login_delay(2)
 def change_password():
     """Permet à un utilisateur de changer son propre mot de passe"""
     if 'user_id' not in session:
@@ -2104,8 +2170,14 @@ def change_password():
         conn.close()
         return jsonify({"error": "Utilisateur non trouvé"}), 404
 
+    limiter_key = f"user:{session['user_id']}"
+    wait = PASSWORD_LIMITER.retry_after(limiter_key)
+    if wait:
+        conn.close()
+        return too_many_attempts(wait)
     ok, _ = verify_password(user['password_hash'], current_password)
     if not ok:
+        PASSWORD_LIMITER.record(limiter_key)
         conn.close()
         return jsonify({"error": "Mot de passe actuel incorrect"}), 401
 
