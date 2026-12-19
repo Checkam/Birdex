@@ -2,7 +2,7 @@
 const { useState, useEffect, useRef, useMemo, useCallback, memo } = React;
 
 // Version de static/oiseaux.min.json : à incrémenter quand la liste change
-const BIRDS_DATA_VERSION = 1;
+const BIRDS_DATA_VERSION = 2;
 
 // Minimal icon components to avoid needing lucide-react in the browser build
 const Camera = (props) => <span {...props}>📷</span>;
@@ -21,6 +21,14 @@ const LogOut = (props) => <span {...props}>🚪</span>;
 const localISODate = (d = new Date()) => {
   const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
   return z.toISOString().slice(0, 10);
+};
+
+// « 2026-12-16 » -> « 16 décembre 2026 »
+const formatLongDate = (iso) => {
+  if (!iso) return '';
+  const d = new Date(`${iso}T12:00:00`);
+  if (isNaN(d)) return iso;
+  return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 };
 
 const normalizeSearch = (str) =>
@@ -808,6 +816,8 @@ const BirdPokedex = () => {
           })
           .map((bird, idx) => ({
             ...bird,
+            // Nom latin inconnu (le fichier reprend alors le nom français) : rien à afficher
+            nom_scientifique: bird.nom_scientifique === bird.nom_francais ? '' : bird.nom_scientifique,
             number: String(idx + 1).padStart(3, '0'),
             regionName: getRegionName(bird)
           }));
@@ -1451,7 +1461,287 @@ const BirdPokedex = () => {
         ctx.fillText(`🦅 ${user.username}`, 60, 1560);
         ctx.font = '34px Arial, sans-serif';
         ctx.fillText('📅 ' + (photoData.date || 'Date inconnue'), 60, 1620);
-        ctx.fillText('Birdex · Découverte d\'oiseau', 60, 1670);
+        const photoPlace = photoData.city || photoData.location || photoData.region;
+        if (photoPlace) ctx.fillText('📍 ' + photoPlace, 60, 1670);
+      }
+    },
+    {
+      id: 'epure',
+      name: 'Épuré',
+      emoji: '◻️',
+      // Minimaliste, sans marque : la photo, le nom, la date et le lieu.
+      build: (ctx, img, bird, photoData, user) => {
+        const W = 1080, H = 1920, M = 90, CW = W - 2 * M, PH = 1125;
+        const hasSci = bird.nom_scientifique && bird.nom_scientifique !== bird.nom_francais;
+        const hasUser = !!(user && user.username);
+        // Bloc centré verticalement : photo + nom (+ nom latin) + filet + date/lieu (+ auteur)
+        const blockH = PH + 125 + (hasSci ? 68 : 0) + 70 + 72 + (hasUser ? 60 : 0);
+        let y = Math.round((H - blockH) / 2);
+
+        ctx.fillStyle = '#f6f4ef';
+        ctx.fillRect(0, 0, W, H);
+
+        // Photo au format 4:5
+        if (img && img.width) {
+          drawCover(ctx, img, M, y, CW, PH);
+        } else {
+          ctx.fillStyle = '#e7e3da';
+          ctx.fillRect(M, y, CW, PH);
+        }
+        y += PH + 125;
+
+        // Nom : on réduit la police si le nom est long
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = '#1c1b19';
+        let size = 84;
+        do {
+          ctx.font = `600 ${size}px Georgia, "Times New Roman", serif`;
+          size -= 4;
+        } while (ctx.measureText(bird.nom_francais).width > CW && size > 40);
+        ctx.fillText(bird.nom_francais, M, y);
+
+        if (hasSci) {
+          y += 68;
+          ctx.fillStyle = '#7a756b';
+          let s2 = 42;
+          do {
+            ctx.font = `italic ${s2}px Georgia, "Times New Roman", serif`;
+            s2 -= 2;
+          } while (ctx.measureText(bird.nom_scientifique).width > CW && s2 > 24);
+          ctx.fillText(bird.nom_scientifique, M, y);
+        }
+
+        // Filet
+        y += 70;
+        ctx.fillStyle = '#d9d4c9';
+        ctx.fillRect(M, y, CW, 2);
+
+        // Date et lieu
+        y += 72;
+        const dateLabel = formatLongDate(photoData.date);
+        const place = photoData.city || photoData.location || photoData.region || '';
+        ctx.fillStyle = '#7a756b';
+        ctx.font = '500 34px "Helvetica Neue", Helvetica, Arial, sans-serif';
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '3px';
+        ctx.fillText(dateLabel.toUpperCase(), M, y);
+        if (place) {
+          ctx.textAlign = 'right';
+          const full = place.toUpperCase();
+          let p = full;
+          while (p.length > 3 && ctx.measureText(p + '…').width > CW / 2 - 20) p = p.slice(0, -1);
+          ctx.fillText(p === full ? full : p.trim() + '…', W - M, y);
+          ctx.textAlign = 'left';
+        }
+        if (hasUser) {
+          y += 60;
+          ctx.fillStyle = '#a39e93';
+          ctx.font = '400 30px "Helvetica Neue", Helvetica, Arial, sans-serif';
+          ctx.fillText(`Observé par ${user.username}`, M, y);
+        }
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+      }
+    },
+    {
+      id: 'carte',
+      name: 'Carte',
+      emoji: '🃏',
+      // Carte à collectionner (design original, sans marque) : cadre doré,
+      // numéro d'espèce, « type » selon la région, fiche d'observation.
+      build: (ctx, img, bird, photoData, user) => {
+        const W = 1080, H = 1920;
+        const rr = (x, y, w, h, r) => {
+          ctx.beginPath();
+          ctx.moveTo(x + r, y);
+          ctx.arcTo(x + w, y, x + w, y + h, r);
+          ctx.arcTo(x + w, y + h, x, y + h, r);
+          ctx.arcTo(x, y + h, x, y, r);
+          ctx.arcTo(x, y, x + w, y, r);
+          ctx.closePath();
+        };
+        const fit = (text, weight, max, maxW, family) => {
+          let s = max;
+          do { ctx.font = `${weight} ${s}px ${family}`; s -= 2; } while (ctx.measureText(text).width > maxW && s > 18);
+        };
+        const SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+
+        // Couleur du « type » selon la région de l'espèce
+        const TYPES = {
+          'France': ['#4d9a3b', '#dff0cf', 'Bocage'],
+          'Europe': ['#3b74b8', '#d6e6f6', 'Continent'],
+          'Afrique': ['#c9771f', '#f7e3c8', 'Savane'],
+          'Asie': ['#b8456b', '#f6d8e2', 'Mousson'],
+          'Proche-Orient': ['#b0892c', '#f3e9c9', 'Désert'],
+          'Amérique du Nord': ['#2f8f88', '#d3efec', 'Toundra'],
+          'Amérique du Sud': ['#3f8f3f', '#d6efd0', 'Jungle'],
+          'Océanie': ['#1f8fb3', '#d0edf6', 'Récif']
+        };
+        const [typeColor, panel, typeLabel] = TYPES[bird.regionName] || ['#6b7280', '#e8e8ea', 'Monde'];
+
+        // Fond : dégradé rouge et halo
+        const bg = ctx.createLinearGradient(0, 0, W, H);
+        bg.addColorStop(0, '#d42a2a');
+        bg.addColorStop(1, '#6e1010');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+        const halo = ctx.createRadialGradient(W / 2, H / 2, 100, W / 2, H / 2, 1000);
+        halo.addColorStop(0, 'rgba(255,220,120,0.35)');
+        halo.addColorStop(1, 'rgba(255,220,120,0)');
+        ctx.fillStyle = halo;
+        ctx.fillRect(0, 0, W, H);
+        // Trame de points
+        ctx.fillStyle = 'rgba(255,255,255,0.06)';
+        for (let y = 20; y < H; y += 40) {
+          for (let x = (y / 40) % 2 ? 20 : 40; x < W; x += 40) {
+            ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+
+        // Carte
+        const CX = 100, CY = 210, CWd = 880, CH = 1500;
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.45)';
+        ctx.shadowBlur = 50;
+        ctx.shadowOffsetY = 20;
+        const gold = ctx.createLinearGradient(CX, CY, CX + CWd, CY + CH);
+        gold.addColorStop(0, '#fbe38a');
+        gold.addColorStop(0.5, '#e8b923');
+        gold.addColorStop(1, '#f7d860');
+        ctx.fillStyle = gold;
+        rr(CX, CY, CWd, CH, 44);
+        ctx.fill();
+        ctx.restore();
+
+        // Panneau intérieur (couleur du type)
+        const IX = CX + 28, IY = CY + 28, IW = CWd - 56, IH = CH - 56;
+        const pg = ctx.createLinearGradient(0, IY, 0, IY + IH);
+        pg.addColorStop(0, panel);
+        pg.addColorStop(1, '#fffdf6');
+        ctx.fillStyle = pg;
+        rr(IX, IY, IW, IH, 26);
+        ctx.fill();
+
+        // En-tête : nom + numéro
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#1b1b1b';
+        fit(bird.nom_francais, '800', 60, IW - 260, SANS);
+        ctx.fillText(bird.nom_francais, IX + 30, IY + 88);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#7a1414';
+        ctx.font = `800 46px ${SANS}`;
+        ctx.fillText(`N° ${bird.number}`, IX + IW - 30, IY + 86);
+
+        // Pastille de type
+        ctx.textAlign = 'left';
+        ctx.font = `700 28px ${SANS}`;
+        const tl = typeLabel.toUpperCase();
+        const tw = ctx.measureText(tl).width + 70;
+        ctx.fillStyle = typeColor;
+        rr(IX + 30, IY + 112, tw, 46, 23);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(IX + 56, IY + 135, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.fillText(tl, IX + 78, IY + 145);
+        ctx.fillStyle = '#5b5b5b';
+        ctx.font = `italic 28px Georgia, serif`;
+        if (bird.nom_scientifique && bird.nom_scientifique !== bird.nom_francais) {
+          fit(bird.nom_scientifique, 'italic', 28, IW - tw - 90, 'Georgia, serif');
+          ctx.fillText(bird.nom_scientifique, IX + 30 + tw + 20, IY + 145);
+        }
+
+        // Fenêtre photo avec liseré doré
+        const PX = IX + 30, PY = IY + 186, PW = IW - 60, PHh = 640;
+        ctx.fillStyle = gold;
+        rr(PX - 10, PY - 10, PW + 20, PHh + 20, 14);
+        ctx.fill();
+        ctx.save();
+        rr(PX, PY, PW, PHh, 8);
+        ctx.clip();
+        if (img && img.width) drawCover(ctx, img, PX, PY, PW, PHh);
+        else { ctx.fillStyle = '#d9d4c9'; ctx.fillRect(PX, PY, PW, PHh); }
+        // Reflet holographique
+        const sheen = ctx.createLinearGradient(PX, PY, PX + PW, PY + PHh);
+        sheen.addColorStop(0, 'rgba(255,255,255,0)');
+        sheen.addColorStop(0.45, 'rgba(255,255,255,0)');
+        sheen.addColorStop(0.5, 'rgba(255,255,255,0.18)');
+        sheen.addColorStop(0.55, 'rgba(255,255,255,0)');
+        ctx.fillStyle = sheen;
+        ctx.fillRect(PX, PY, PW, PHh);
+        ctx.restore();
+
+        // Bandeau sous la photo
+        const BY = PY + PHh + 22;
+        ctx.fillStyle = gold;
+        rr(PX + 40, BY, PW - 80, 44, 22);
+        ctx.fill();
+        ctx.fillStyle = '#5a3d00';
+        ctx.textAlign = 'center';
+        ctx.font = `italic 600 26px ${SANS}`;
+        const total = birds.length ? ` · ${birds.length} espèces au catalogue` : '';
+        ctx.fillText(`Oiseau de ${bird.regionName || 'tous horizons'}${total}`, W / 2, BY + 31);
+
+        // Fiche d'observation (lignes façon attaques)
+        const sexLabel = photoData.sex === 'male' ? 'Mâle ♂' : photoData.sex === 'female' ? 'Femelle ♀' : 'Inconnu';
+        const place = photoData.city || photoData.location || photoData.region || 'Lieu secret';
+        const rows = [
+          ['Observé le', formatLongDate(photoData.date) || 'Date inconnue'],
+          ['Lieu', place],
+          ['Sexe', sexLabel]
+        ];
+        let ry = BY + 120;
+        rows.forEach(([label, value], i) => {
+          ctx.fillStyle = typeColor;
+          ctx.beginPath(); ctx.arc(PX + 22, ry - 12, 16, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(PX + 22, ry - 12, 6, 0, Math.PI * 2); ctx.fill();
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#1b1b1b';
+          ctx.font = `700 34px ${SANS}`;
+          ctx.fillText(label, PX + 56, ry);
+          ctx.textAlign = 'right';
+          ctx.font = `600 34px ${SANS}`;
+          let v = value;
+          while (v.length > 3 && ctx.measureText(v).width > PW - 320) v = v.slice(0, -2);
+          ctx.fillText(v === value ? value : v.trim() + '…', PX + PW, ry);
+          if (i < rows.length - 1) {
+            ctx.fillStyle = 'rgba(0,0,0,0.12)';
+            ctx.fillRect(PX, ry + 30, PW, 2);
+          }
+          ry += 84;
+        });
+
+        // Texte d'ambiance : la note de l'observation, sinon une phrase par défaut
+        const flavor = (photoData.note && photoData.note.trim())
+          || `Repéré${user && user.username ? ` par ${user.username}` : ''} et ajouté à la collection.`;
+        const FY = ry - 10;
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        rr(PX, FY, PW, 170, 14);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#3a3a3a';
+        ctx.textAlign = 'left';
+        ctx.font = 'italic 30px Georgia, serif';
+        const words = flavor.split(/\s+/);
+        const lines = [];
+        let line = '';
+        words.forEach((w) => {
+          const test = line ? `${line} ${w}` : w;
+          if (ctx.measureText(test).width > PW - 50 && line) { lines.push(line); line = w; } else line = test;
+        });
+        if (line) lines.push(line);
+        if (lines.length > 3) { lines.length = 3; lines[2] = lines[2].replace(/\s*\S*$/, '') + '…'; }
+        lines.forEach((l, i) => ctx.fillText(l, PX + 25, FY + 52 + i * 42));
+
+        // Pied de carte
+        ctx.fillStyle = '#6b6b6b';
+        ctx.font = `600 26px ${SANS}`;
+        ctx.textAlign = 'left';
+        if (user && user.username) ctx.fillText(`Collection de ${user.username}`, PX, IY + IH - 30);
+        ctx.textAlign = 'right';
+        ctx.fillText(`${bird.number}/${String(birds.length || '').padStart(3, '0')} ★`, PX + PW, IY + IH - 30);
       }
     },
     {
@@ -1780,6 +2070,158 @@ const BirdPokedex = () => {
     }
   };
 
+  // ---------------------------------------------------------------------------
+  // ÉCRAN « OBSERVATION ENREGISTRÉE »
+  // S'ouvre sur la fiche de l'oiseau juste après une nouvelle observation :
+  // récapitulatif + partage direct de la découverte (image « Épuré », sans marque).
+  // ---------------------------------------------------------------------------
+  const SHARE_TEMPLATE = 'epure';
+  const [savedSheet, setSavedSheet] = useState(null); // { bird, photo, isNewSpecies, speciesCount, birdObsCount }
+  const [savedSharePreview, setSavedSharePreview] = useState(null); // aperçu (blob URL) de l'image de partage
+  const pendingSavedRef = useRef(null);
+
+  // Ouvrir l'écran une fois revenu sur la fiche (après le retour d'historique)
+  useEffect(() => {
+    if (view === 'detail' && pendingSavedRef.current) {
+      setSavedSheet(pendingSavedRef.current);
+      pendingSavedRef.current = null;
+    } else if (view !== 'detail' && view !== 'capture') {
+      pendingSavedRef.current = null;
+    }
+  }, [view]);
+
+  // Préparer l'image de partage dès l'ouverture : navigator.share() doit partir
+  // tout de suite après le tap (sinon le téléphone refuse le partage).
+  useEffect(() => {
+    if (!savedSheet) return;
+    let cancelled = false;
+    let url = null;
+    renderStory(SHARE_TEMPLATE, savedSheet.photo, savedSheet.bird).then((blob) => {
+      if (cancelled || !blob) return;
+      storyReadyRef.current = { tid: SHARE_TEMPLATE, photo: savedSheet.photo, blob };
+      url = URL.createObjectURL(blob);
+      setSavedSharePreview(url);
+    });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+      setSavedSharePreview(null);
+    };
+  }, [savedSheet]);
+
+  const closeSavedSheet = () => {
+    setSavedSheet(null);
+    setStoryHint(null);
+  };
+
+  const SavedSheet = () => {
+    if (!savedSheet) return null;
+    const { bird, photo, isNewSpecies, speciesCount, birdObsCount } = savedSheet;
+    const dark = theme === 'dark';
+    const place = photo.city || photo.location || photo.region || '';
+    const muted = dark ? 'text-slate-400' : 'text-gray-500';
+    const tile = `rounded-2xl p-3 ${dark ? 'bg-slate-700' : 'bg-gray-50'}`;
+
+    const openDesigns = () => {
+      setSavedSheet(null);
+      setStoryHint(null);
+      setStoryTemplate(SHARE_TEMPLATE);
+      setActiveStory({ photo, bird });
+    };
+
+    return (
+      <div
+        className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+        onClick={closeSavedSheet}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Observation enregistrée"
+      >
+        <div
+          className={`w-full sm:max-w-md max-h-[100dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl shadow-2xl ${dark ? 'bg-slate-800 text-slate-100' : 'bg-white text-gray-900'}`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="relative">
+            <img src={photo.photo || photo.thumbnail} alt={bird.nom_francais} className="w-full aspect-[4/3] object-cover" />
+            <span className={`absolute top-3 left-3 rounded-full px-3 py-1 text-sm font-bold shadow ${isNewSpecies ? 'bg-amber-400 text-amber-950' : 'bg-white/90 text-gray-900'}`}>
+              {isNewSpecies ? '✨ Nouvelle espèce !' : '✓ Observation ajoutée'}
+            </span>
+            <button
+              type="button"
+              onClick={closeSavedSheet}
+              aria-label="Fermer"
+              className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/50 text-white flex items-center justify-center hover:bg-black/70"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div className="p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+            <p className={`text-xs font-bold tabular-nums ${muted}`}>#{bird.number}</p>
+            <h2 className="text-2xl font-black leading-tight">{bird.nom_francais}</h2>
+            {bird.nom_scientifique && bird.nom_scientifique !== bird.nom_francais && (
+              <p className={`italic text-sm ${muted}`}>{bird.nom_scientifique}</p>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 mt-4 text-left">
+              <div className={tile}>
+                <div className="text-2xl font-black tabular-nums">{isNewSpecies ? speciesCount : birdObsCount}</div>
+                <div className={`text-xs leading-snug ${muted}`}>
+                  {isNewSpecies ? `espèces découvertes sur ${birds.length}` : 'observations de cette espèce'}
+                </div>
+              </div>
+              <div className={tile}>
+                <div className="text-sm font-bold leading-snug">{formatLongDate(photo.date) || 'Date inconnue'}</div>
+                <div className={`text-xs leading-snug truncate ${muted}`}>{place ? `📍 ${place}` : 'Lieu non précisé'}</div>
+              </div>
+            </div>
+
+            {/* Partage */}
+            <div className={`mt-4 rounded-2xl p-3 flex items-center gap-3 ${dark ? 'bg-slate-700' : 'bg-gray-50'}`}>
+              <div className="w-14 shrink-0 aspect-[9/16] rounded-md overflow-hidden ring-1 ring-black/10 bg-gray-200">
+                {savedSharePreview
+                  ? <img src={savedSharePreview} alt="Aperçu de l'image partagée" className="w-full h-full object-cover" />
+                  : <div className="w-full h-full animate-pulse bg-gray-300" />}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="font-bold text-sm">Partagez votre découverte</p>
+                <p className={`text-xs leading-snug ${muted}`}>Une image épurée, prête pour Instagram, WhatsApp, Messages…</p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => shareStory(SHARE_TEMPLATE, photo, bird)}
+              className={`w-full mt-3 py-3.5 rounded-xl font-bold text-base transition active:scale-[0.98] ${currentTheme.btnPrimary}`}
+            >
+              📤 Partager
+            </button>
+            {storyHint && (
+              <p className={`text-xs text-center mt-2 ${muted}`}>{storyHint}</p>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 mt-2">
+              <button
+                type="button"
+                onClick={openDesigns}
+                className={`py-3 rounded-xl font-bold text-sm transition ${dark ? 'bg-slate-700 hover:bg-slate-600' : 'bg-gray-100 hover:bg-gray-200'}`}
+              >
+                🎨 Autres designs
+              </button>
+              <button
+                type="button"
+                onClick={closeSavedSheet}
+                className={`py-3 rounded-xl font-bold text-sm transition ${dark ? 'bg-slate-700 hover:bg-slate-600' : 'bg-gray-100 hover:bg-gray-200'}`}
+              >
+                Voir la fiche
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   // Aperçu live : régénérer le canvas à chaque changement de template ou d'édition
   useEffect(() => {
     if (!activeStory) return;
@@ -1867,6 +2309,16 @@ const BirdPokedex = () => {
 
     setDiscoveries(newDiscoveries);
     saveDiscoveries(newDiscoveries, selectedBird.number);
+
+    // Récapitulatif + partage, affiché par-dessus la fiche
+    const addedPhotos = newDiscoveries[selectedBird.number].photos;
+    pendingSavedRef.current = {
+      bird: selectedBird,
+      photo: addedPhotos[addedPhotos.length - 1],
+      isNewSpecies: !discoveries[selectedBird.number],
+      speciesCount: Object.keys(newDiscoveries).length,
+      birdObsCount: addedPhotos.length
+    };
 
     setCaptureData({
       photo: null,
@@ -2096,13 +2548,14 @@ const BirdPokedex = () => {
   const overlayClosedByPopRef = useRef(false);
   const prevOverlayRef = useRef(false);
 
-  const overlayOpen = !!imageViewer || !!activeStory || showMapPicker;
+  const overlayOpen = !!imageViewer || !!activeStory || showMapPicker || !!savedSheet;
   const overlayOpenRef = useRef(false);
   overlayOpenRef.current = overlayOpen;
   const closeOverlaysRef = useRef(() => {});
   closeOverlaysRef.current = () => {
     setImageViewer(null);
     setShowMapPicker(false);
+    if (savedSheet) closeSavedSheet();
     if (activeStory) {
       if (storyPreview) URL.revokeObjectURL(storyPreview);
       setStoryPreview(null);
@@ -4024,6 +4477,7 @@ const BirdPokedex = () => {
         </div>
       )}
       <StoryModal />
+      <SavedSheet />
     </>
     );
   }
