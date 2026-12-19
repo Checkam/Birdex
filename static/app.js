@@ -1020,12 +1020,33 @@ const BirdPokedex = () => {
     }
   };
 
+  // GARDE-FOU ANTI-PERTE DE PHOTO (bug du 19/12/2026)
+  // Une lecture des photos partie AVANT la fin d'un enregistrement ne connaît
+  // pas la nouvelle photo : si on l'appliquait, la modification suivante
+  // renverrait une liste sans cette photo, que le serveur prendrait pour une
+  // suppression. On note donc chaque enregistrement (numéro de génération +
+  // oiseau concerné) et on ignore les lectures périmées pour cet oiseau.
+  const saveGenRef = useRef(0);          // incrémenté au début de chaque enregistrement
+  const birdSaveGenRef = useRef({});     // oiseau -> génération de son dernier enregistrement
+  const savesInFlightRef = useRef({});   // oiseau -> nombre d'enregistrements en cours
+  const saveQueueRef = useRef(Promise.resolve()); // enregistrements envoyés un par un
+  const isBirdStale = (birdNumber, fetchGen) => {
+    const key = String(birdNumber);
+    return (savesInFlightRef.current[key] || 0) > 0 || (birdSaveGenRef.current[key] || 0) > fetchGen;
+  };
+  // Liste exploitable pour une modification : chaque photo a son image
+  const birdPhotosComplete = (birdNumber) =>
+    (discoveries[birdNumber]?.photos || []).every(p => p && p.photo);
+
   // Chargement des photos d'UN SEUL oiseau (léger) pour la vue détail
   const loadBirdPhotos = async (birdNumber) => {
+    const fetchGen = saveGenRef.current;
+    if (isBirdStale(birdNumber, fetchGen)) return; // relu à la fin de l'enregistrement
     try {
       const response = await fetch(`/api/discoveries/bird/${birdNumber}`, { credentials: 'same-origin' });
       if (response.ok) {
         const data = await response.json();
+        if (isBirdStale(birdNumber, fetchGen)) return; // lecture périmée : on garde l'état local
         setDiscoveries(prev => ({
           ...prev,
           [birdNumber]: {
@@ -1051,11 +1072,19 @@ const BirdPokedex = () => {
   const loadFullPhotos = async () => {
     if (photosLoaded || loadingPhotos) return;
     setLoadingPhotos(true);
+    const fetchGen = saveGenRef.current;
     try {
       const response = await fetch('/api/discoveries/light', { credentials: 'same-origin' });
       if (response.ok) {
         const data = await response.json();
-        setDiscoveries(data);
+        // Les oiseaux enregistrés pendant la lecture gardent leur version locale
+        setDiscoveries(prev => {
+          const merged = { ...data };
+          Object.keys(prev).forEach((num) => {
+            if (isBirdStale(num, fetchGen)) merged[num] = prev[num];
+          });
+          return merged;
+        });
         setPhotosLoaded(true);
         setPhotosError(false);
       } else {
@@ -1131,7 +1160,28 @@ const BirdPokedex = () => {
     descSaveTimers.current[birdNumber] = { timer: setTimeout(send, 800) };
   };
 
-  const saveDiscoveries = async (newDiscoveries, birdNumber) => {
+  // Enregistre un oiseau. Les enregistrements partent l'un après l'autre ; une
+  // fois le dernier terminé, on relit les photos de l'oiseau (ids et URL du serveur).
+  const saveDiscoveries = (newDiscoveries, birdNumber) => {
+    const key = String(birdNumber);
+    saveGenRef.current += 1;
+    birdSaveGenRef.current[key] = saveGenRef.current;
+    savesInFlightRef.current[key] = (savesInFlightRef.current[key] || 0) + 1;
+    const run = saveQueueRef.current
+      .catch(() => {})
+      .then(() => sendDiscoveries(newDiscoveries, birdNumber))
+      .finally(() => {
+        savesInFlightRef.current[key] -= 1;
+        if (savesInFlightRef.current[key] <= 0) {
+          delete savesInFlightRef.current[key];
+          loadBirdPhotos(birdNumber);
+        }
+      });
+    saveQueueRef.current = run;
+    return run;
+  };
+
+  const sendDiscoveries = async (newDiscoveries, birdNumber) => {
     addDebugLog(`💾 Compression des images...`);
     const toSend = birdNumber ? { [birdNumber]: newDiscoveries[birdNumber] } : newDiscoveries;
 
@@ -2334,6 +2384,11 @@ const BirdPokedex = () => {
 
   const handleEditSave = async () => {
     if (!selectedBird || !captureData.photoPreview || editPhotoIndex === null || obsSaving) return;
+    if (!birdPhotosComplete(selectedBird.number)) {
+      showToast('⏳ Photos en cours de chargement, réessayez dans un instant', 'error');
+      loadBirdPhotos(selectedBird.number);
+      return;
+    }
     setObsSaving(true);
 
     let geoData = { country: '', region: '', city: '' };
@@ -2386,6 +2441,11 @@ const BirdPokedex = () => {
 
   const handleDeletePhoto = async () => {
     if (!selectedBird || editPhotoIndex === null) return;
+    if (!birdPhotosComplete(selectedBird.number)) {
+      showToast('⏳ Photos en cours de chargement, réessayez dans un instant', 'error');
+      loadBirdPhotos(selectedBird.number);
+      return;
+    }
 
     if (!(await appConfirm('Êtes-vous sûr de vouloir supprimer cette observation ?'))) return;
 
