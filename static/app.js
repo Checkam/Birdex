@@ -2900,63 +2900,101 @@ const BirdPokedex = () => {
       );
     }
 
+    // Ordre d'affichage des designs (les plus sobres d'abord) et aperçu miniature
+    const DESIGN_ORDER = ['epure', 'carte', 'photo', 'classic', 'minimal', 'night'];
+    const orderedTemplates = [...storyTemplates].sort(
+      (a, b) => DESIGN_ORDER.indexOf(a.id) - DESIGN_ORDER.indexOf(b.id)
+    );
+    const DESIGN_SWATCH = {
+      epure: { bg: 'bg-[#f6f4ef]', photo: 'absolute left-[12%] right-[12%] top-[14%] h-[52%]' },
+      carte: { bg: 'bg-gradient-to-br from-red-600 to-red-900', photo: 'absolute left-[16%] right-[16%] top-[22%] h-[34%] ring-2 ring-amber-300 rounded-sm' },
+      photo: { bg: 'bg-black', photo: 'absolute inset-0 h-full' },
+      classic: { bg: 'bg-gradient-to-b from-red-500 to-violet-600', photo: 'absolute inset-x-0 top-0 h-[56%]' },
+      minimal: { bg: 'bg-slate-50', photo: 'absolute left-[13%] right-[13%] top-[10%] h-[42%]' },
+      night: { bg: 'bg-gradient-to-b from-slate-900 to-indigo-950', photo: 'absolute left-[22%] right-[22%] top-[14%] aspect-square rounded-full' }
+    };
+    const thumb = activeStory.photo.thumbnail || activeStory.photo.photo;
+    const busyRun = async (fn) => {
+      setStoryBusy(true);
+      await fn(storyTemplate, activeStory.photo, activeStory.bird);
+      setStoryBusy(false);
+    };
+    const tileCls = (selected) => `relative w-[4.5rem] aspect-[9/16] rounded-xl overflow-hidden transition ${selected
+      ? 'ring-[3px] ring-offset-2 ring-offset-white dark:ring-offset-slate-800 ring-blue-500 scale-[1.03]'
+      : 'ring-1 ring-black/10 dark:ring-white/15 opacity-90 hover:opacity-100'}`;
+
     return (
       // z-[9999] : passe au-dessus des panes Leaflet (z-index jusqu'à ~1000)
-      <div className="fixed inset-0 bg-black bg-opacity-90 flex items-center justify-center z-[9999] p-0 sm:p-4">
-        {/* Plein écran sur téléphone, carte centrée sur desktop */}
-        <div className="bg-white dark:bg-slate-800 rounded-none sm:rounded-2xl w-full h-full sm:h-auto sm:max-w-md sm:max-h-[92vh] overflow-hidden flex flex-col">
-          <div className="bg-gradient-to-r from-purple-600 to-pink-600 text-white p-4 sm:p-6 rounded-none sm:rounded-t-2xl flex items-center justify-between flex-shrink-0">
-            <div>
-              <h3 className="font-bold text-lg">📱 Story Instagram</h3>
-              <p className="text-sm text-white/80">{activeStory.bird.nom_francais}</p>
+      <div className="fixed inset-0 bg-black/80 flex items-end sm:items-center justify-center z-[9999] sm:p-4" onClick={close}>
+        {/* Plein écran sur téléphone, fenêtre centrée sur ordinateur */}
+        <div
+          className="bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 w-full h-[100dvh] sm:h-auto sm:max-h-[92vh] sm:max-w-md sm:rounded-3xl overflow-hidden flex flex-col"
+          onClick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Partager"
+        >
+          {/* En-tête */}
+          <div className="flex items-center justify-between gap-3 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 border-b border-black/5 dark:border-white/10 flex-shrink-0">
+            <div className="min-w-0">
+              <h3 className="font-bold text-lg leading-tight">Partager</h3>
+              <p className="text-sm text-gray-500 dark:text-slate-400 truncate">{activeStory.bird.nom_francais}</p>
             </div>
-            <button onClick={close} className="text-white/80 hover:text-white text-xl px-2">✕</button>
+            <button
+              onClick={close}
+              aria-label="Fermer"
+              className="w-10 h-10 shrink-0 rounded-full bg-gray-100 dark:bg-slate-700 hover:bg-gray-200 dark:hover:bg-slate-600 flex items-center justify-center text-lg"
+            >
+              ✕
+            </button>
           </div>
-          <div className="p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto overscroll-contain thin-scroll">
-            {/* Aperçu du design généré (canvas réel du template sélectionné) */}
-            <div className="mx-auto w-48 aspect-[9/16] overflow-hidden rounded-xl border-4 border-gray-200 dark:border-slate-600 shadow-lg relative bg-gray-100">
+
+          {/* Aperçu : prend la place disponible, sans faire défiler */}
+          <div className="flex-1 min-h-0 flex items-center justify-center p-4 bg-gray-50 dark:bg-slate-900/40">
+            <div className="h-full max-h-[52vh] sm:max-h-[420px] aspect-[9/16] rounded-2xl overflow-hidden shadow-xl ring-1 ring-black/10 bg-gray-200 dark:bg-slate-700 relative">
               {storyPreview ? (
-                <img
-                  src={storyPreview}
-                  alt="Aperçu du design"
-                  className="w-full h-full object-cover"
-                />
+                <img src={storyPreview} alt="Aperçu de l'image partagée" className="w-full h-full object-cover" />
               ) : (
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <div className="text-2xl animate-pulse">⏳</div>
-                </div>
+                <div className="absolute inset-0 animate-pulse bg-gray-300 dark:bg-slate-600" />
               )}
             </div>
+          </div>
 
-            {/* Choix du template */}
-            <div>
-              <p className="font-bold text-sm mb-2 text-gray-700 dark:text-white">Choisissez un design</p>
-              <div className="grid grid-cols-2 gap-2">
-                {storyTemplates.map((t) => (
+          {/* Choix du design : une rangée de miniatures */}
+          <div className="flex-shrink-0 pt-3">
+            <p className="px-4 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-slate-400">Design</p>
+            <div className="flex gap-3 overflow-x-auto px-4 scroll-px-4 pt-3 pb-3 thin-scroll snap-x">
+              {orderedTemplates.map((t) => {
+                const sw = DESIGN_SWATCH[t.id] || { bg: 'bg-gray-300', photo: 'absolute inset-[15%]' };
+                const selected = storyTemplate === t.id;
+                return (
                   <button
                     key={t.id}
                     onClick={() => setStoryTemplate(t.id)}
-                    className={`px-3 py-2 rounded-lg font-bold text-sm transition border-2 ${
-                      storyTemplate === t.id
-                        ? 'border-purple-500 bg-purple-50 dark:bg-purple-900 text-purple-700 dark:text-white'
-                        : 'border-gray-200 dark:border-slate-600 text-gray-700 dark:text-gray-300 hover:border-purple-300'
-                    }`}
+                    aria-pressed={selected}
+                    className="snap-start flex flex-col items-center gap-1.5 shrink-0"
                   >
-                    {t.emoji} {t.name}
+                    <span className={`${tileCls(selected)} ${sw.bg}`}>
+                      {thumb && (
+                        <span className={`${sw.photo} overflow-hidden block`}>
+                          <img src={thumb} alt="" className="w-full h-full object-cover" />
+                        </span>
+                      )}
+                    </span>
+                    <span className={`text-xs font-semibold ${selected ? 'text-blue-600 dark:text-blue-400' : 'text-gray-600 dark:text-slate-300'}`}>{t.name}</span>
                   </button>
-                ))}
-                {customTemplates.map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => setStoryTemplate(t.id)}
-                    className={`px-3 py-2 rounded-lg font-bold text-sm transition border-2 ${
-                      storyTemplate === t.id
-                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900 text-indigo-700 dark:text-white'
-                        : 'border-gray-200 dark:border-slate-600 text-gray-700 dark:text-gray-300 hover:border-indigo-300'
-                    }`}
-                  >
-                    <span className="flex items-center justify-between w-full">
-                      <span className="truncate">⭐ {t.name}</span>
+                );
+              })}
+              {customTemplates.map((t) => {
+                const selected = storyTemplate === t.id;
+                return (
+                  <div key={t.id} className="snap-start flex flex-col items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => setStoryTemplate(t.id)}
+                      aria-pressed={selected}
+                      className={`${tileCls(selected)} bg-gradient-to-br from-indigo-400 to-purple-500 flex items-center justify-center text-2xl`}
+                    >
+                      ⭐
                       <span
                         role="button"
                         tabIndex={0}
@@ -2965,60 +3003,49 @@ const BirdPokedex = () => {
                           setStoryEditor({ id: t.id, name: t.name, config: { ...defaultCustomConfig, ...(t.config || {}) } });
                         }}
                         onKeyDown={(e) => e.stopPropagation()}
-                        className="text-gray-400 hover:text-indigo-600 flex-shrink-0"
-                        title="Modifier ce template"
+                        className="absolute bottom-1 right-1 w-6 h-6 rounded-full bg-white/90 text-xs flex items-center justify-center"
+                        title="Modifier ce design"
                       >
                         ✏️
                       </span>
-                    </span>
-                  </button>
-                ))}
-                <button
-                  onClick={() => setStoryEditor({ id: null, name: 'Mon template', config: { ...defaultCustomConfig } })}
-                  className="px-3 py-2 rounded-lg font-bold text-sm transition border-2 border-dashed border-purple-400 text-purple-600 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-900"
-                >
-                  ＋ Créer
-                </button>
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="space-y-2">
+                    </button>
+                    <span className={`text-xs font-semibold max-w-[4.5rem] truncate ${selected ? 'text-blue-600 dark:text-blue-400' : 'text-gray-600 dark:text-slate-300'}`}>{t.name}</span>
+                  </div>
+                );
+              })}
               <button
-                onClick={async () => {
-                  setStoryBusy(true);
-                  await shareStory(storyTemplate, activeStory.photo, activeStory.bird);
-                  setStoryBusy(false);
-                }}
-                disabled={storyBusy}
-                className="w-full bg-gradient-to-r from-pink-500 to-rose-500 hover:from-pink-600 hover:to-rose-600 text-white font-bold py-3 rounded-xl transition disabled:opacity-50 flex items-center justify-center gap-2"
+                onClick={() => setStoryEditor({ id: null, name: 'Mon design', config: { ...defaultCustomConfig } })}
+                className="snap-start flex flex-col items-center gap-1.5 shrink-0"
               >
-                {storyBusy ? '⏳ Génération...' : '📤 Partager'}
-              </button>
-              <button
-                onClick={async () => {
-                  setStoryBusy(true);
-                  await downloadStory(storyTemplate, activeStory.photo, activeStory.bird);
-                  setStoryBusy(false);
-                }}
-                disabled={storyBusy}
-                className="w-full bg-gray-200 dark:bg-slate-600 text-gray-700 dark:text-white font-bold py-3 rounded-xl hover:bg-gray-300 dark:hover:bg-slate-500 transition disabled:opacity-50"
-              >
-                ⬇️ Télécharger l'image
+                <span className="w-[4.5rem] aspect-[9/16] rounded-xl border-2 border-dashed border-gray-300 dark:border-slate-500 flex items-center justify-center text-2xl text-gray-400 dark:text-slate-400">＋</span>
+                <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">Créer</span>
               </button>
             </div>
+          </div>
 
-            {storyHint ? (
-              <div className="bg-yellow-50 dark:bg-yellow-900 border border-yellow-300 dark:border-yellow-700 rounded-lg p-3">
-                <p className="text-xs text-yellow-800 dark:text-yellow-200 text-center font-medium">
-                  💡 {storyHint}
-                </p>
-              </div>
-            ) : (
-              <p className="text-xs text-gray-500 dark:text-gray-400 text-center">
-                « Partager » ouvre le panneau de partage du téléphone : choisissez Instagram (story ou message), WhatsApp, Messages… Sinon, l'image est téléchargée.
-              </p>
-            )}
+          {/* Actions, toujours visibles */}
+          <div className="flex-shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-black/5 dark:border-white/10">
+            <div className="flex gap-2">
+              <button
+                onClick={() => busyRun(downloadStory)}
+                disabled={storyBusy}
+                aria-label="Télécharger l'image"
+                title="Télécharger l'image"
+                className="w-14 shrink-0 rounded-xl bg-gray-100 dark:bg-slate-700 hover:bg-gray-200 dark:hover:bg-slate-600 text-xl transition disabled:opacity-50"
+              >
+                ⬇️
+              </button>
+              <button
+                onClick={() => busyRun(shareStory)}
+                disabled={storyBusy}
+                className={`flex-1 py-3.5 rounded-xl font-bold text-base transition active:scale-[0.98] disabled:opacity-60 ${currentTheme.btnPrimary}`}
+              >
+                {storyBusy ? 'Préparation…' : '📤 Partager'}
+              </button>
+            </div>
+            <p className={`text-xs text-center mt-2 ${storyHint ? 'text-amber-700 dark:text-amber-300 font-medium' : 'text-gray-500 dark:text-slate-400'}`}>
+              {storyHint || 'Instagram, WhatsApp, Messages… ou ⬇️ pour enregistrer l’image.'}
+            </p>
           </div>
         </div>
       </div>
@@ -4245,7 +4272,7 @@ const BirdPokedex = () => {
           </div>
 
           {/* Layout Split Screen : Info à gauche, Carte à droite */}
-          <div className={`grid grid-cols-1 ${isDiscovered ? 'lg:grid-cols-2' : ''} gap-0 ${currentTheme.card} border-4 ${currentTheme.border}`}>
+          <div className={`grid grid-cols-1 ${isDiscovered && birdObservations.length > 0 ? 'lg:grid-cols-2' : ''} gap-0 ${currentTheme.card} border-4 ${currentTheme.border}`}>
             {/* Colonne Gauche : Informations de l'oiseau */}
             <div className={`${currentTheme.card} lg:border-r-4 ${currentTheme.border}`}>
             {/* En-tête */}
@@ -4272,9 +4299,114 @@ const BirdPokedex = () => {
               <>
                 {/* Informations */}
                 <div className="p-6 space-y-4">
+                  {/* Repères : régions, nombre d'observations, première observation */}
+                  {(() => {
+                    const dark = theme === 'dark';
+                    const photos = discoveries[selectedBird.number].photos || [];
+                    const dates = photos.map(p => p && p.date).filter(Boolean).sort();
+                    const chip = `inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${dark ? 'bg-slate-600 text-slate-100' : 'bg-gray-100 text-gray-700'}`;
+                    return (
+                      <div className="flex flex-wrap gap-1.5">
+                        <span className={chip}>📷 {photos.length} observation{photos.length > 1 ? 's' : ''}</span>
+                        {dates[0] && <span className={chip}>🗓️ Depuis le {new Date(`${dates[0]}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}</span>}
+                        {(selectedBird.regions || []).length > 0 && (
+                          <span className={chip}>🌍 {selectedBird.regions.slice(0, 2).join(' · ')}{selectedBird.regions.length > 2 ? '…' : ''}</span>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Mes observations (la plus récente en premier) */}
+                  <div>
+                    <h3 className={`font-bold mb-3 ${theme === 'dark' ? 'text-white' : 'text-gray-800'}`}>
+                      Mes observations
+                      <span className={`ml-2 text-sm font-semibold ${theme === 'dark' ? 'text-slate-400' : 'text-gray-500'}`}>
+                        {discoveries[selectedBird.number].photos?.length || 0}
+                      </span>
+                    </h3>
+                    <div className="grid grid-cols-1 gap-4">
+                      {(discoveries[selectedBird.number].photos || [])
+                        .map((photo, idx) => ({ photo, idx }))
+                        .reverse()
+                        .map(({ photo, idx }) => {
+                          const dark = theme === 'dark';
+                          const place = photo.city || photo.location || photo.region || '';
+                          const src = photo.photo_url || photo.photo;
+                          const sexLabel = photo.sex === 'male' ? '♂ Mâle' : photo.sex === 'female' ? '♀ Femelle' : null;
+                          return (
+                            <div
+                              key={photo.id || idx}
+                              className={`rounded-2xl overflow-hidden ${dark ? 'bg-slate-800 ring-1 ring-white/10' : 'bg-white ring-1 ring-black/[0.08] shadow-sm'}`}
+                            >
+                              <button
+                                type="button"
+                                className="relative block w-full"
+                                onClick={() => setImageViewer({
+                                  src,
+                                  title: `${selectedBird.nom_francais} · ${formatLongDate(photo.date) || ''}`
+                                })}
+                                aria-label="Agrandir la photo"
+                              >
+                                <img src={src} alt={`Observation du ${formatLongDate(photo.date) || ''}`} className="w-full h-56 object-cover" />
+                                {sexLabel && (
+                                  <span className={`absolute top-2 right-2 px-2.5 py-1 rounded-full text-xs font-bold shadow ${
+                                    photo.sex === 'male' ? 'bg-blue-500 text-white' : 'bg-pink-500 text-white'
+                                  }`}>
+                                    {sexLabel}
+                                  </span>
+                                )}
+                              </button>
+                              <div className="p-4">
+                                <div className={`font-bold ${dark ? 'text-slate-100' : 'text-gray-900'}`}>
+                                  {formatLongDate(photo.date) || 'Date inconnue'}
+                                </div>
+                                {place && (
+                                  <div className={`text-sm mt-0.5 truncate ${dark ? 'text-slate-400' : 'text-gray-500'}`}>📍 {place}</div>
+                                )}
+                                {photo.note && (
+                                  <p className={`text-sm italic mt-3 pl-3 border-l-2 ${dark ? 'text-slate-300 border-slate-500' : 'text-gray-700 border-gray-300'}`}>
+                                    {photo.note}
+                                  </p>
+                                )}
+                                <div className="grid grid-cols-2 gap-2 mt-4">
+                                  <button
+                                    onClick={() => {
+                                      setEditPhotoIndex(idx);
+                                      setCaptureData({
+                                        photo: photo.photo,
+                                        photoPreview: photo.photo,
+                                        date: photo.date,
+                                        location: photo.location || '',
+                                        coordinates: photo.coordinates || null,
+                                        sex: photo.sex || '',
+                                        note: photo.note || ''
+                                      });
+                                      setView('edit');
+                                    }}
+                                    className={`py-2.5 rounded-xl text-sm font-bold transition active:scale-[0.98] ${dark ? 'bg-slate-700 text-slate-100 hover:bg-slate-600' : 'bg-gray-100 text-gray-800 hover:bg-gray-200'}`}
+                                  >
+                                    ✏️ Modifier
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      setStoryTemplate('epure');
+                                      setActiveStory({ photo, bird: selectedBird });
+                                    }}
+                                    className={`py-2.5 rounded-xl text-sm font-bold transition active:scale-[0.98] ${currentTheme.btnPrimary}`}
+                                  >
+                                    📤 Partager
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+
                   {/* Description personnalisée */}
-                  <div className="bg-yellow-50 rounded-lg p-4 border-2 border-yellow-200">
-                    <h3 className="font-bold mb-2">Ma description</h3>
+                  <div className={`rounded-2xl p-4 ${theme === 'dark' ? 'bg-slate-800 ring-1 ring-white/10' : 'bg-amber-50 ring-1 ring-amber-200'}`}>
+                    <h3 className={`font-bold mb-2 ${theme === 'dark' ? 'text-slate-100' : 'text-gray-800'}`}>📝 Mes notes sur cette espèce</h3>
                     <textarea
                       value={discoveries[selectedBird.number]?.description || ''}
                       onChange={(e) => {
@@ -4290,101 +4422,12 @@ const BirdPokedex = () => {
                         saveDescription(selectedBird.number, text);
                       }}
                       onBlur={(e) => saveDescription(selectedBird.number, e.target.value, true)}
-                      placeholder="Ajoutez vos notes sur cet oiseau (comportement, habitat, observations personnelles...)"
-                      className="w-full p-2 border-2 border-yellow-300 rounded resize-none focus:outline-none focus:border-yellow-400"
+                      placeholder="Comportement, habitat, où le revoir…"
+                      className={`w-full p-3 rounded-xl resize-none focus:outline-none border-2 ${theme === 'dark' ? 'bg-slate-700 border-slate-600 text-slate-100 placeholder-slate-400 focus:border-indigo-400' : 'bg-white border-amber-200 text-gray-900 focus:border-amber-400'}`}
                       rows="3"
                     />
                   </div>
 
-                  <div className="bg-blue-50 rounded-lg p-4">
-                    <h3 className="font-bold mb-2">Informations</h3>
-                    <div className="space-y-2 text-sm">
-                      <div className="flex justify-between">
-                        <span className="text-gray-600">Région:</span>
-                        <span className="font-semibold">Europe / France</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-gray-600">Taille:</span>
-                        <span className="font-semibold">Variable selon l'espèce</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-gray-600">Photos:</span>
-                        <span className="font-semibold">{discoveries[selectedBird.number].photos?.length || 0}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Galerie photos */}
-                  <div>
-                    <h3 className={`font-bold mb-3 ${theme === 'dark' ? 'text-white' : 'text-gray-800'}`}>Mes observations</h3>
-                    <div className="grid grid-cols-1 gap-3">
-                      {discoveries[selectedBird.number].photos?.map((photo, idx) => (
-                        <div key={idx} className="bg-gray-100 rounded-lg overflow-hidden">
-                          <img
-                            src={photo.photo_url || photo.photo}
-                            alt={`Observation ${idx + 1}`}
-                            className="w-full h-48 object-cover cursor-pointer hover:opacity-90 transition"
-                            onClick={() => setImageViewer({
-                              src: photo.photo_url || photo.photo,
-                              title: `${selectedBird.nom_francais} - ${photo.date}`
-                            })}
-                          />
-                          <div className="p-3 space-y-1">
-                            <div className="flex items-center justify-between">
-                              <div className="font-semibold text-sm">{photo.date}</div>
-                              {photo.sex && (
-                                <div className={`px-2 py-1 rounded text-xs font-bold ${
-                                  photo.sex === 'male' ? 'bg-blue-100 text-blue-700' :
-                                  photo.sex === 'female' ? 'bg-pink-100 text-pink-700' :
-                                  'bg-gray-200 text-gray-700'
-                                }`}>
-                                  {photo.sex === 'male' ? '♂ Mâle' : photo.sex === 'female' ? '♀ Femelle' : '?'}
-                                </div>
-                              )}
-                            </div>
-                            {photo.location && (
-                              <div className="text-gray-600 flex items-center gap-1 text-xs">
-                                <MapPin size={12} />
-                                {photo.location}
-                              </div>
-                            )}
-                            {photo.note && (
-                              <div className="text-gray-700 text-xs bg-yellow-50 p-2 rounded border border-yellow-200 mt-2">
-                                <span className="font-semibold">Note:</span> {photo.note}
-                              </div>
-                            )}
-                            <button
-                              onClick={() => {
-                                setEditPhotoIndex(idx);
-                                setCaptureData({
-                                  photo: photo.photo,
-                                  photoPreview: photo.photo,
-                                  date: photo.date,
-                                  location: photo.location || '',
-                                  coordinates: photo.coordinates || null,
-                                  sex: photo.sex || '',
-                                  note: photo.note || ''
-                                });
-                                setView('edit');
-                              }}
-                              className="w-full mt-2 bg-blue-500 text-white py-2 px-3 rounded text-xs font-bold hover:bg-blue-600 transition"
-                            >
-                              ✏️ Modifier cette observation
-                            </button>
-                            <button
-                              onClick={() => {
-                                setActiveStory({ photo, bird: selectedBird });
-                                setStoryTemplate('classic');
-                              }}
-                              className="w-full mt-2 bg-gradient-to-r from-purple-500 to-pink-500 text-white py-2 px-3 rounded text-xs font-bold hover:from-purple-600 hover:to-pink-600 transition flex items-center justify-center gap-1"
-                            >
-                              📱 Story Instagram
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
                 </div>
 
                 {/* Bouton capture : reste accessible en bas de l'écran */}
@@ -4416,8 +4459,8 @@ const BirdPokedex = () => {
             )}
             </div>
 
-            {/* Colonne Droite : Minimap (inutile tant que l'oiseau n'est pas vu) */}
-            {isDiscovered && (
+            {/* Colonne Droite : Minimap (seulement s'il y a des observations géolocalisées) */}
+            {isDiscovered && birdObservations.length > 0 && (
             <div className={currentTheme.card}>
               <div className={`${currentTheme.gradient} ${currentTheme.gradientText} p-4`}>
                 <h3 className="text-lg font-bold flex items-center gap-2">
